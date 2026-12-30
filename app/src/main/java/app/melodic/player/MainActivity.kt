@@ -1,101 +1,253 @@
-package app.melodic.player
+ private val viewModel: MainViewModel by viewModels()
 
-import android.content.Intent
-import android.os.Bundle
-import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
-import androidx.activity.viewModels
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.LibraryMusic
-import androidx.compose.material.icons.rounded.Podcasts
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
-import androidx.compose.material3.NavigationRail
-import androidx.compose.material3.NavigationRailItem
-import androidx.compose.material3.NavigationRailItemDefaults
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import app.melodic.player.model.NavTab
-import app.melodic.player.ui.components.MiniPlayerBar
-import app.melodic.player.ui.screens.AddToPlaylistDialog
-import app.melodic.player.ui.screens.CollectionDetailScreen
-import app.melodic.player.ui.screens.EditTrackDialog
-import app.melodic.player.ui.screens.EqualizerSheet
-import app.melodic.player.ui.screens.FullPlayerOverlay
-import app.melodic.player.ui.screens.HomeScreen
-import app.melodic.player.ui.screens.ImportUrlDialog
-import app.melodic.player.ui.screens.LibraryScreen
-import app.melodic.player.ui.screens.QueueSheet
-import app.melodic.player.ui.screens.SearchScreen
-import app.melodic.player.ui.screens.SettingsScreen
-import app.melodic.player.ui.screens.ShareTrackDialog
-import app.melodic.player.ui.screens.SleepTimerDialog
-import app.melodic.player.ui.screens.SliderStyleSheet
-import app.melodic.player.ui.screens.SmartMixDialog
-import app.melodic.player.ui.screens.StreamingScreen
-import app.melodic.player.ui.screens.TrackContextSheet
-import app.melodic.player.ui.theme.LocalMelodicColors
-import app.melodic.player.ui.theme.MelodicTheme
-import app.melodic.player.ui.theme.ObsidianBg
+override fun onCreate(savedInstanceState: Bundle?) {
+    super.onCreate(savedInstanceState)
+    enableEdgeToEdge()
+    handleIncomingAudioIntent(intent)
 
-class MainActivity : ComponentActivity() {
+    setContent {
+        val state by viewModel.uiState.collectAsStateWithLifecycle()
+        MelodicTheme(accentHex = state.settings.accentHex) {
+            MelodicRoot(state = state, viewModel = viewModel)
+        }
+    }
+}
 
-    private val viewModel: MainViewModel by viewModels()
+override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    handleIncomingAudioIntent(intent)
+}
 
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
-        handleIncomingAudioIntent(intent)
+private fun handleIncomingAudioIntent(intent: Intent?) {
+    if (intent?.action == Intent.ACTION_VIEW) {
+        intent.data?.let { uri ->
+            viewModel.importAudioFiles(listOf(uri))
+        }
+    }
+}LaunchedEffect(state.toastMessage) {
+    val msg = state.toastMessage
+    if (msg != null) {
+        snackbarHostState.showSnackbar(msg)
+        viewModel.consumeToast()
+    }
+}
 
-        setContent {
-            val state by viewModel.uiState.collectAsStateWithLifecycle()
-            MelodicTheme(accentHex = state.settings.accentHex) {
-                MelodicRoot(state = state, viewModel = viewModel)
+val navItems = remember(s) {
+    listOf(
+        Triple(NavTab.HOME, s.navHome, Icons.Rounded.Home),
+        Triple(NavTab.SEARCH, s.navSearch, Icons.Rounded.Search),
+        Triple(NavTab.LIBRARY, s.navLibrary, Icons.Rounded.LibraryMusic),
+        Triple(NavTab.STREAMING, s.navStreaming, Icons.Rounded.Podcasts),
+        Triple(NavTab.SETTINGS, s.navSettings, Icons.Rounded.Settings)
+    )
+}
+
+BoxWithConstraints(
+    modifier = Modifier
+        .fillMaxSize()
+        .background(ObsidianBg)
+) {
+    val isExpanded = maxWidth >= 600.dp
+
+    Scaffold(
+        containerColor = ObsidianBg,
+        contentWindowInsets = WindowInsets.safeDrawing,
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+        bottomBar = {
+            if (!isExpanded) {
+                Column(
+                    modifier = Modifier
+                        .background(Color(0xE80A0B0F))
+                        .navigationBarsPadding()
+                ) {
+                    state.player.currentTrack?.let { current ->
+                        val progress = if (state.player.durationMs > 0L) {
+                            (state.player.positionMs.toFloat() / state.player.durationMs.toFloat()).coerceIn(0f, 1f)
+                        } else 0f
+                        MiniPlayerBar(
+                            track = current,
+                            isPlaying = state.player.isPlaying,
+                            isBuffering = state.player.isBuffering,
+                            isLiked = current.id in state.likedTrackIds,
+                            progress = progress,
+                            bgStyle = state.settings.miniPlayerBgStyle,
+                            capsule = state.settings.miniPlayerCapsule,
+                            onOpenPlayer = { viewModel.setFullPlayerOpen(true) },
+                            onTogglePlay = { viewModel.togglePlayPause() },
+                            onNext = { viewModel.nextTrack() },
+                            onToggleLike = { viewModel.toggleLike(current.id) },
+                            modifier = Modifier.padding(top = 6.dp, bottom = 6.dp)
+                        )
+                    }
+
+                    NavigationBar(
+                        containerColor = Color(0xFF0A0B0F),
+                        tonalElevation = 0.dp
+                    ) {
+                        navItems.forEach { (tab, label, icon) ->
+                            val selected = state.activeTab == tab
+                            NavigationBarItem(
+                                selected = selected,
+                                onClick = { viewModel.selectTab(tab) },
+                                icon = { Icon(icon, contentDescription = label) },
+                                label = { Text(label, maxLines = 1) },
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = colors.accent,
+                                    selectedTextColor = colors.accent,
+                                    indicatorColor = colors.accentSoft,
+                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                ),
+                                modifier = Modifier.testTag("nav_${tab.route}")
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    ) { innerPadding ->
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(top = innerPadding.calculateTopPadding())
+        ) {
+            if (isExpanded) {
+                NavigationRail(containerColor = Color(0xFF0A0B0F)) {
+                    navItems.forEach { (tab, label, icon) ->
+                        val selected = state.activeTab == tab
+                        NavigationRailItem(
+                            selected = selected,
+                            onClick = { viewModel.selectTab(tab) },
+                            icon = { Icon(icon, contentDescription = label) },
+                            label = { Text(label) },
+                            colors = NavigationRailItemDefaults.colors(
+                                selectedIconColor = colors.accent,
+                                selectedTextColor = colors.accent,
+                                indicatorColor = colors.accentSoft
+                            )
+                        )
+                    }
+                }
+            }
+
+            Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                val contentBottom = PaddingValues(bottom = innerPadding.calculateBottomPadding())
+
+                val activeCol = state.activeCollection
+                if (activeCol != null) {
+                    CollectionDetailScreen(
+                        collection = activeCol,
+                        state = state,
+                        bottomInset = contentBottom,
+                        onBack = { viewModel.closeCollection() },
+                        onPlayTrack = { t, q -> viewModel.playTrack(t, q) },
+                        onToggleLike = { viewModel.toggleLike(it) },
+                        onMoreTrack = { viewModel.setContextTrack(it) },
+                        onDeletePlaylist = { viewModel.deletePlaylist(it) }
+                    )
+                } else {
+                    when (state.activeTab) {
+                        NavTab.HOME -> HomeScreen(
+                            state = state,
+                            bottomInset = contentBottom,
+                            onPlayTrack = { t, q -> viewModel.playTrack(t, q) },
+                            onToggleLike = { viewModel.toggleLike(it) },
+                            onMoreTrack = { viewModel.setContextTrack(it) },
+                            onSourceFilter = { viewModel.setHomeSourceFilter(it) },
+                            onSelectGenre = { viewModel.setHomeGenre(it) },
+                            onOpenSmartMix = { viewModel.setSmartMixModalOpen(true) },
+                            onOpenEq = { viewModel.setEqOpen(true) },
+                            onOpenCollection = { viewModel.openCollection(it) }
+                        )
+                        NavTab.SEARCH -> SearchScreen(
+                            state = state,
+                            bottomInset = contentBottom,
+                            onQueryChange = { viewModel.setSearchQuery(it) },
+                            onSubmitSearch = { viewModel.executeSearch(it) },
+                            onSelectChip = { viewModel.setSearchChip(it) },
+                            onClearHistory = { viewModel.clearRecentSearches() },
+                            onPlayTrack = { t, q -> viewModel.playTrack(t, q) },
+                            onToggleLike = { viewModel.toggleLike(it) },
+                            onMoreTrack = { viewModel.setContextTrack(it) },
+                            onOpenCollection = { viewModel.openCollection(it) },
+                            onOpenImportUrl = { viewModel.setImportModalOpen(true) }
+                        )
+                        NavTab.LIBRARY -> LibraryScreen(
+                            state = state,
+                            bottomInset = contentBottom,
+                            onSelectSubtab = { viewModel.selectLibrarySubtab(it) },
+                            onSortChange = { viewModel.setLibrarySort(it) },
+                            onPlayTrack = { t, q -> viewModel.playTrack(t, q) },
+                            onToggleLike = { viewModel.toggleLike(it) },
+                            onMoreTrack = { viewModel.setContextTrack(it) },
+                            onCreatePlaylist = { name, desc -> viewModel.createPlaylist(name, desc) },
+                            onOpenCollection = { viewModel.openCollection(it) },
+                            onScanDevice = { viewModel.scanDeviceMediaStore() },
+                            onImportFiles = { viewModel.importAudioFiles(it) },
+                            onImportFolder = { viewModel.importFolderTree(it) },
+                            onFindDuplicates = { viewModel.scanDuplicates() },
+                            onDeleteSubscription = { viewModel.deleteSubscription(it) },
+                            onOpenImportModal = { viewModel.setImportModalOpen(true) }
+                        )
+                        NavTab.STREAMING -> StreamingScreen(
+                            state = state,
+                            bottomInset = contentBottom,
+                            onAddPlugin = { viewModel.addOrUpdatePlugin(it) },
+                            onSyncPlugin = { viewModel.syncPlugin(it) },
+                            onDeletePlugin = { viewModel.deletePlugin(it) },
+                            onAddNetworkStorage = { viewModel.addNetworkStorage(it) },
+                            onDeleteNetworkStorage = { viewModel.deleteNetworkStorage(it) },
+                            onToggleDlna = { on -> viewModel.updateSettings { it.copy(dlnaEnabled = on) } },
+                            onToggleCast = { on -> viewModel.updateSettings { it.copy(castEnabled = on) } },
+                            onOpenImportUrl = { viewModel.setImportModalOpen(true) }
+                        )
+                        NavTab.SETTINGS -> SettingsScreen(
+                            state = state,
+                            bottomInset = contentBottom,
+                            onUpdateSettings = { viewModel.updateSettings(it) },
+                            onOpenEq = { viewModel.setEqOpen(true) },
+                            onOpenSliderStyle = { viewModel.setSliderStyleModalOpen(true) },
+                            onExportBackup = { viewModel.exportBackupJsonFile() },
+                            onImportBackupJson = { viewModel.importBackupJson(it) },
+                            onClearCache = { viewModel.clearCache() },
+                            onFactoryReset = { viewModel.factoryReset() }
+                        )
+                    }
+                }
+
+                // Expanded layout mini player overlay
+                if (isExpanded && state.player.currentTrack != null) {
+                    val current = state.player.currentTrack
+                    val progress = if (state.player.durationMs > 0L) {
+                        (state.player.positionMs.toFloat() / state.player.durationMs.toFloat()).coerceIn(0f, 1f)
+                    } else 0f
+                    MiniPlayerBar(
+                        track = current,
+                        isPlaying = state.player.isPlaying,
+                        isBuffering = state.player.isBuffering,
+                        isLiked = current.id in state.likedTrackIds,
+                        progress = progress,
+                        bgStyle = state.settings.miniPlayerBgStyle,
+                        capsule = state.settings.miniPlayerCapsule,
+                        onOpenPlayer = { viewModel.setFullPlayerOpen(true) },
+                        onTogglePlay = { viewModel.togglePlayPause() },
+                        onNext = { viewModel.nextTrack() },
+                        onToggleLike = { viewModel.toggleLike(current.id) },
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .navigationBarsPadding()
+                            .padding(bottom = 12.dp)
+                    )
+                }
             }
         }
     }
 
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        handleIncomingAudioIntent(intent)
-    }
-
-    private fun handleIncomingAudioIntent(intent: Intent?) {
+    // Full Screen Player Overlay
+    AnimatedVisibility(
+        visible = state.isFullPlayerOpen && state.player.currentTrack != null,
+        enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
+        exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()private fun handleIncomingAudioIntent(intent: Intent?) {
         if (intent == null) return
         try {
             when (intent.action) {
@@ -141,256 +293,117 @@ class MainActivity : ComponentActivity() {
         viewModel.setSearchQuery(searchTarget)
         viewModel.executeSearch(searchTarget)
     }
-}
-
-@Composable
-private fun MelodicRoot(
-    state: MelodicUiState,
-    viewModel: MainViewModel
-) {
-    val colors = LocalMelodicColors.current
-    val s = state.strings
-    val snackbarHostState = remember { SnackbarHostState() }
-
-    LaunchedEffect(state.toastMessage) {
-        val msg = state.toastMessage
-        if (msg != null) {
-            snackbarHostState.showSnackbar(msg)
-            viewModel.consumeToast()
-        }
-    }
-
-    val navItems = remember(s) {
-        listOf(
-            Triple(NavTab.HOME, s.navHome, Icons.Rounded.Home),
-            Triple(NavTab.SEARCH, s.navSearch, Icons.Rounded.Search),
-            Triple(NavTab.LIBRARY, s.navLibrary, Icons.Rounded.LibraryMusic),
-            Triple(NavTab.STREAMING, s.navStreaming, Icons.Rounded.Podcasts),
-            Triple(NavTab.SETTINGS, s.navSettings, Icons.Rounded.Settings)
+    ) {
+        FullPlayerOverlay(
+            state = state,
+            onDismiss = { viewModel.setFullPlayerOpen(false) },
+            onTogglePlay = { viewModel.togglePlayPause() },
+            onNext = { viewModel.nextTrack() },
+            onPrevious = { viewModel.previousTrack() },
+            onSeekFraction = { frac ->
+                val target = (state.player.durationMs * frac).toLong()
+                viewModel.seekTo(target)
+            },
+            onSeekByMs = { viewModel.seekBy(it) },
+            onToggleLike = {
+                state.player.currentTrack?.id?.let { viewModel.toggleLike(it) }
+            },
+            onToggleShuffle = { viewModel.toggleShuffle() },
+            onCycleRepeat = { viewModel.cycleRepeatMode() },
+            onOpenEq = { viewModel.setEqOpen(true) },
+            onOpenQueue = { viewModel.setQueueOpen(true) },
+            onOpenSleepTimer = { viewModel.setSleepTimerOpen(true) },
+            onOpenSliderStyle = { viewModel.setSliderStyleModalOpen(true) },
+            onOpenShare = { viewModel.setShareModalOpen(true) },
+            onStartRadio = {
+                state.player.currentTrack?.let { viewModel.startRadioForTrack(it) }
+            },
+            onMoreTrack = {
+                state.player.currentTrack?.let { viewModel.setContextTrack(it) }
+            },
+            onFetchLyricsOnline = {
+                state.player.currentTrack?.let { viewModel.loadLyricsForTrack(it, forceOnline = true) }
+            },
+            onSaveCustomLyrics = { raw ->
+                state.player.currentTrack?.id?.let { viewModel.saveCustomLyrics(it, raw) }
+            }
         )
     }
 
-    BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(ObsidianBg)
-    ) {
-        val isExpanded = maxWidth >= 600.dp
-
-        Scaffold(
-            containerColor = ObsidianBg,
-            contentWindowInsets = WindowInsets.safeDrawing,
-            snackbarHost = { SnackbarHost(snackbarHostState) },
-            bottomBar = {
-                if (!isExpanded) {
-                    Column(
-                        modifier = Modifier
-                            .background(Color(0xE80A0B0F))
-                            .navigationBarsPadding()
-                    ) {
-                        state.player.currentTrack?.let { current ->
-                            val progress = if (state.player.durationMs > 0L) {
-                                (state.player.positionMs.toFloat() / state.player.durationMs.toFloat()).coerceIn(0f, 1f)
-                            } else 0f
-                            MiniPlayerBar(
-                                track = current,
-                                isPlaying = state.player.isPlaying,
-                                isBuffering = state.player.isBuffering,
-                                isLiked = current.id in state.likedTrackIds,
-                                progress = progress,
-                                bgStyle = state.settings.miniPlayerBgStyle,
-                                capsule = state.settings.miniPlayerCapsule,
-                                onOpenPlayer = { viewModel.setFullPlayerOpen(true) },
-                                onTogglePlay = { viewModel.togglePlayPause() },
-                                onNext = { viewModel.nextTrack() },
-                                onToggleLike = { viewModel.toggleLike(current.id) },
-                                modifier = Modifier.padding(top = 6.dp, bottom = 6.dp)
-                            )
-                        }
-
-                        NavigationBar(
-                            containerColor = Color(0xFF0A0B0F),
-                            tonalElevation = 0.dp
-                        ) {
-                            navItems.forEach { (tab, label, icon) ->
-                                val selected = state.activeTab == tab
-                                NavigationBarItem(
-                                    selected = selected,
-                                    onClick = { viewModel.selectTab(tab) },
-                                    icon = { Icon(icon, contentDescription = label) },
-                                    label = { Text(label, maxLines = 1) },
-                                    colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = colors.accent,
-                                        selectedTextColor = colors.accent,
-                                        indicatorColor = colors.accentSoft,
-                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-                                    ),
-                                    modifier = Modifier.testTag("nav_${tab.route}")
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        ) { innerPadding ->
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(top = innerPadding.calculateTopPadding())
-            ) {
-                if (isExpanded) {
-                    NavigationRail(containerColor = Color(0xFF0A0B0F)) {
-                        navItems.forEach { (tab, label, icon) ->
-                            val selected = state.activeTab == tab
-                            NavigationRailItem(
-                                selected = selected,
-                                onClick = { viewModel.selectTab(tab) },
-                                icon = { Icon(icon, contentDescription = label) },
-                                label = { Text(label) },
-                                colors = NavigationRailItemDefaults.colors(
-                                    selectedIconColor = colors.accent,
-                                    selectedTextColor = colors.accent,
-                                    indicatorColor = colors.accentSoft
-                                )
-                            )
-                        }
-                    }
-                }
-
-                Box(modifier = Modifier.weight(1f).fillMaxSize()) {
-                    val contentBottom = PaddingValues(bottom = innerPadding.calculateBottomPadding())
-
-                    val activeCol = state.activeCollection
-                    if (activeCol != null) {
-                        CollectionDetailScreen(
-                            collection = activeCol,
-                            state = state,
-                            bottomInset = contentBottom,
-                            onBack = { viewModel.closeCollection() },
-                            onPlayTrack = { t, q -> viewModel.playTrack(t, q) },
-                            onToggleLike = { viewModel.toggleLike(it) },
-                            onMoreTrack = { viewModel.setContextTrack(it) },
-                            onDeletePlaylist = { viewModel.deletePlaylist(it) }
-                        )
-                    } else {
-                        when (state.activeTab) {
-                            NavTab.HOME -> HomeScreen(
-                                state = state,
-                                bottomInset = contentBottom,
-                                onPlayTrack = { t, q -> viewModel.playTrack(t, q) },
-                                onToggleLike = { viewModel.toggleLike(it) },
-                                onMoreTrack = { viewModel.setContextTrack(it) },
-                                onSourceFilter = { viewModel.setHomeSourceFilter(it) },
-                                onSelectGenre = { viewModel.setHomeGenre(it) },
-                                onOpenSmartMix = { viewModel.setSmartMixModalOpen(true) },
-                                onOpenEq = { viewModel.setEqOpen(true) },
-                                onOpenCollection = { viewModel.openCollection(it) }
-                            )
-                            NavTab.SEARCH -> SearchScreen(
-                                state = state,
-                                bottomInset = contentBottom,
-                                onQueryChange = { viewModel.setSearchQuery(it) },
-                                onSubmitSearch = { viewModel.executeSearch(it) },
-                                onSelectChip = { viewModel.setSearchChip(it) },
-                                onClearHistory = { viewModel.clearRecentSearches() },
-                                onPlayTrack = { t, q -> viewModel.playTrack(t, q) },
-                                onToggleLike = { viewModel.toggleLike(it) },
-                                onMoreTrack = { viewModel.setContextTrack(it) },
-                                onOpenCollection = { viewModel.openCollection(it) },
-                                onOpenImportUrl = { viewModel.setImportModalOpen(true) }
-                            )
-                            NavTab.LIBRARY -> LibraryScreen(
-                                state = state,
-                                bottomInset = contentBottom,
-                                onSelectSubtab = { viewModel.selectLibrarySubtab(it) },
-                                onSortChange = { viewModel.setLibrarySort(it) },
-                                onPlayTrack = { t, q -> viewModel.playTrack(t, q) },
-                                onToggleLike = { viewModel.toggleLike(it) },
-                                onMoreTrack = { viewModel.setContextTrack(it) },
-                                onCreatePlaylist = { name, desc -> viewModel.createPlaylist(name, desc) },
-                                onOpenCollection = { viewModel.openCollection(it) },
-                                onScanDevice = { viewModel.scanDeviceMediaStore() },
-                                onImportFiles = { viewModel.importAudioFiles(it) },
-                                onImportFolder = { viewModel.importFolderTree(it) },
-                                onFindDuplicates = { viewModel.scanDuplicates() },
-                                onDeleteSubscription = { viewModel.deleteSubscription(it) },
-                                onOpenImportModal = { viewModel.setImportModalOpen(true) }
-                            )
-                            NavTab.STREAMING -> StreamingScreen(
-                                state = state,
-                                bottomInset = contentBottom,
-                                onAddPlugin = { viewModel.addOrUpdatePlugin(it) },
-                                onSyncPlugin = { viewModel.syncPlugin(it) },
-                                onDeletePlugin = { viewModel.deletePlugin(it) },
-                                onAddNetworkStorage = { viewModel.addNetworkStorage(it) },
-                                onDeleteNetworkStorage = { viewModel.deleteNetworkStorage(it) },
-                                onToggleDlna = { on -> viewModel.updateSettings { it.copy(dlnaEnabled = on) } },
-                                onToggleCast = { on -> viewModel.updateSettings { it.copy(castEnabled = on) } },
-                                onOpenImportUrl = { viewModel.setImportModalOpen(true) }
-                            )
-                            NavTab.SETTINGS -> SettingsScreen(
-                                state = state,
-                                bottomInset = contentBottom,
-                                onUpdateSettings = { viewModel.updateSettings(it) },
-                                onOpenEq = { viewModel.setEqOpen(true) },
-                                onOpenSliderStyle = { viewModel.setSliderStyleModalOpen(true) },
-                                onExportBackup = { viewModel.exportBackupJsonFile() },
-                                onImportBackupJson = { viewModel.importBackupJson(it) },
-                                onClearCache = { viewModel.clearCache() },
-                                onFactoryReset = { viewModel.factoryReset() }
-                            )
-                        }
-                    }
-
-                    // Expanded layout mini player overlay
-                    if (isExpanded && state.player.currentTrack != null) {
-                        val current = state.player.currentTrack
-                        val progress = if (state.player.durationMs > 0L) {
-                            (state.player.positionMs.toFloat() / state.player.durationMs.toFloat()).coerceIn(0f, 1f)
-                        } else 0f
-                        MiniPlayerBar(
-                            track = current,
-                            isPlaying = state.player.isPlaying,
-                            isBuffering = state.player.isBuffering,
-                            isLiked = current.id in state.likedTrackIds,
-                            progress = progress,
-                            bgStyle = state.settings.miniPlayerBgStyle,
-                            capsule = state.settings.miniPlayerCapsule,
-                            onOpenPlayer = { viewModel.setFullPlayerOpen(true) },
-                            onTogglePlay = { viewModel.togglePlayPause() },
-                            onNext = { viewModel.nextTrack() },
-                            onToggleLike = { viewModel.toggleLike(current.id) },
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .navigationBarsPadding()
-                                .padding(bottom = 12.dp)
-                        )
-                    }
-                }
+    // Modal Sheets & Dialogs
+    if (state.isEqOpen) {
+        EqualizerSheet(
+            audio = state.settings.audio,
+            strings = s,
+            onDismiss = { viewModel.setEqOpen(false) },
+            onToggleEnabled = { on -> viewModel.updateAudioSettings { it.copy(eqEnabled = on) } },
+            onSelectBandCount = { c -> viewModel.updateAudioSettings { it.copy(eqBandCount = c) } },
+            onSelectPreset = { p -> viewModel.selectEqPreset(p) },
+            onBandGainChange = { idx, g -> viewModel.setEqBandGain(idx, g) },
+            onPreampChange = { p -> viewModel.updateAudioSettings { it.copy(preampprivate fun handleIncomingAudioIntent(intent: Intent?) {
+        if (intent?.action == Intent.ACTION_VIEW) {
+            intent.data?.let { uri ->
+                viewModel.importAudioFiles(listOf(uri))
             }
         }
+            }<uses-permission android:name="android.permission.INTERNET" />
+<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+<uses-permission android:name="android.permission.WAKE_LOCK" />
+<uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+<uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+<uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
+<uses-permission
+    android:name="android.permission.READ_EXTERNAL_STORAGE"
+    android:maxSdkVersion="32" />
+<uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
 
-        // Full Screen Player Overlay
-        AnimatedVisibility(
-            visible = state.isFullPlayerOpen && state.player.currentTrack != null,
-            enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
-            exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
-        ) {
-            FullPlayerOverlay(
-                state = state,
-                onDismiss = { viewModel.setFullPlayerOpen(false) },
-                onTogglePlay = { viewModel.togglePlayPause() },
-                onNext = { viewModel.nextTrack() },
-                onPrevious = { viewModel.previousTrack() },
-                onSeekFraction = { frac ->
-                    val target = (state.player.durationMs * frac).toLong()
-                    viewModel.seekTo(target)
-                },
-                onSeekByMs = { viewModel.seekBy(it) },
-                onToggleLike = {
-                    state.player.currentTrack?.id?.let { viewModel.toggleLike(it) }
-                },
-                onToggleShuffle = { viewModel.toggleShuffle() },
-                onCycleRepeat = { viewModel.cycleRepeatMode() },
-                onOpenEq = { viewModel.setEqOpen(t
+<application
+    android:name=".MelodicApp"
+    android:allowBackup="true"
+    android:icon="@mipmap/ic_launcher"
+    android:roundIcon="@mipmap/ic_launcher_round"
+    android:label="@string/app_name"
+    android:supportsRtl="true"
+    android:theme="@style/Theme.Melodic"
+    android:usesCleartextTraffic="true">
+
+    <activity
+        android:name=".MainActivity"
+        android:exported="true"
+        android:launchMode="singleTop"
+        android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+        android:windowSoftInputMode="adjustResize"
+        android:theme="@style/Theme.Melodic">
+        <intent-filter>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent-filter>
+        <intent-filter>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.DEFAULT" />
+            <data android:scheme="content" />
+            <data android:scheme="file" />
+            <data android:mimeType="audio/*" />
+        </intent-filter>
+    </activity>
+
+    <service
+        android:name=".audio.MelodicPlaybackService"
+        android:exported="true"
+        android:foregroundServiceType="mediaPlayback">
+        <intent-filter>
+            <action android:name="androidx.media3.session.MediaSessionService" />
+        </intent-filter>
+    </service>
+
+    <provider
+        android:name="androidx.core.content.FileProvider"
+        android:authorities="${applicationId}.fileprovider"
+        android:exported="false"
+        android:grantUriPermissions="true">
+        <meta-data
+            android:name="android.support.FILE_PROVIDER_PATHS"
+            android:resource="@xml/file_paths" />
+    </provider>
+</application>
