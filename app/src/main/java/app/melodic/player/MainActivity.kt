@@ -1,4 +1,3 @@
-
 package app.melodic.player
 
 import android.content.Intent
