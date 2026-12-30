@@ -1,5 +1,82 @@
- 
-private val viewModel: MainViewModel by viewModels()
+
+package app.melodic.player
+
+import android.content.Intent
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.Podcasts
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.melodic.player.model.NavTab
+import app.melodic.player.ui.components.MiniPlayerBar
+import app.melodic.player.ui.screens.AddToPlaylistDialog
+import app.melodic.player.ui.screens.CollectionDetailScreen
+import app.melodic.player.ui.screens.EditTrackDialog
+import app.melodic.player.ui.screens.EqualizerSheet
+import app.melodic.player.ui.screens.FullPlayerOverlay
+import app.melodic.player.ui.screens.HomeScreen
+import app.melodic.player.ui.screens.ImportUrlDialog
+import app.melodic.player.ui.screens.LibraryScreen
+import app.melodic.player.ui.screens.QueueSheet
+import app.melodic.player.ui.screens.SearchScreen
+import app.melodic.player.ui.screens.SettingsScreen
+import app.melodic.player.ui.screens.ShareTrackDialog
+import app.melodic.player.ui.screens.SleepTimerDialog
+import app.melodic.player.ui.screens.SliderStyleSheet
+import app.melodic.player.ui.screens.SmartMixDialog
+import app.melodic.player.ui.screens.StreamingScreen
+import app.melodic.player.ui.screens.TrackContextSheet
+import app.melodic.player.ui.theme.LocalMelodicColors
+import app.melodic.player.ui.theme.MelodicTheme
+import app.melodic.player.ui.theme.ObsidianBg
+
+class MainActivity : ComponentActivity() {
+
+    private val viewModel: MainViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -20,21 +97,51 @@ private val viewModel: MainViewModel by viewModels()
     }
 
     private fun handleIncomingAudioIntent(intent: Intent?) {
-        if (intent?.action == Intent.ACTION_VIEW) {
-            intent.data?.let { uri ->
-                viewModel.importAudioFiles(listOf(uri))
+        if (intent == null) return
+        try {
+            when (intent.action) {
+                Intent.ACTION_VIEW -> {
+                    val uri = intent.data ?: return
+                    val scheme = uri.scheme?.lowercase()
+                    if (scheme == "content" || scheme == "file") {
+                        viewModel.importAudioFiles(listOf(uri))
+                    } else if (scheme == "http" || scheme == "https") {
+                        handleSharedWebLink(uri.toString())
+                    }
+                }
+                Intent.ACTION_SEND -> {
+                    val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)
+                        ?.trim()
+                        .orEmpty()
+                    if (sharedText.isNotEmpty()) {
+                        val url = Regex("https?://\\S+").find(sharedText)?.value ?: sharedText
+                        handleSharedWebLink(url)
+                    }
+                }
             }
-override fun onCreate(savedInstanceState: Bundle?) {
-    super.onCreate(savedInstanceState)
-    enableEdgeToEdge()
-    handleIncomingAudioIntent(intent)
+        } catch (_: Throwable) {
+        }
+    }
 
-    setContent {
-        val state by viewModel.uiState.collectAsStateWithLifecycle()
-        MelodicTheme(accentHex = state.settings.accentHex) {
-            MelodicRoot(state = state, viewModel = viewModel)
-}
-}
+    private fun handleSharedWebLink(rawUrl: String) {
+        val cleanUrl = rawUrl.trim().substringBefore("#")
+        val noQuery = cleanUrl.substringBefore("?")
+        val handleMatch = Regex(
+            "(?:music\\.|www\\.|m\\.)?youtube\\.com/(@[A-Za-z0-9._-]+)",
+            RegexOption.IGNORE_CASE
+        ).find(noQuery)
+
+        val searchTarget = when {
+            handleMatch != null -> handleMatch.groupValues[1]
+            cleanUrl.contains("youtube.com", ignoreCase = true) ||
+                cleanUrl.contains("youtu.be", ignoreCase = true) -> noQuery
+            else -> cleanUrl
+        }
+
+        viewModel.selectTab(NavTab.SEARCH)
+        viewModel.setSearchQuery(searchTarget)
+        viewModel.executeSearch(searchTarget)
+    }
 }
 
 @Composable
@@ -287,115 +394,4 @@ private fun MelodicRoot(
                 },
                 onToggleShuffle = { viewModel.toggleShuffle() },
                 onCycleRepeat = { viewModel.cycleRepeatMode() },
-                onOpenEq = { viewModel.setEqOpen(true) },
-                onOpenQueue = { viewModel.setQueueOpen(true) },
-                onOpenSleepTimer = { viewModel.setSleepTimerOpen(true) },
-                onOpenSliderStyle = { viewModel.setSliderStyleModalOpen(true) },
-                onOpenShare = { viewModel.setShareModalOpen(true) },
-                onStartRadio = {
-                    state.player.currentTrack?.let { viewModel.startRadioForTrack(it) }
-                },
-                onMoreTrack = {
-                    state.player.currentTrack?.let { viewModel.setContextTrack(it) }
-                },
-                onFetchLyricsOnline = {
-                    state.player.currentTrack?.let { viewModel.loadLyricsForTrack(it, forceOnline = true) }
-                },
-                onSaveCustomLyrics = { raw ->
-                    state.player.currentTrack?.id?.let { viewModel.saveCustomLyrics(it, raw) }
-                }
-            )
-        }
-
-        // Modal Sheets & Dialogs
-        if (state.isEqOpen) {
-            EqualizerSheet(
-                audio = state.settings.audio,
-                strings = s,
-                onDismiss = { viewModel.setEqOpen(false) },
-                onToggleEnabled = { on -> viewModel.updateAudioSettings { it.copy(eqEnabled = on) } },
-                onSelectBandCount = { c -> viewModel.updateAudioSettings { it.copy(eqBandCount = c) } },
-                onSelectPreset = { p -> viewModel.selectEqPreset(p) },
-                onBandGainChange = { idx, g -> viewModel.setEqBandGain(idx, g) },
-                onPreampChange = { p -> viewModel.updateAudioSettings { it.copy(preampDb = p) } },
-                onBassBoostChange = { v -> viewModel.updateAudioSettings { it.copy(bassBoostStrength = v) } },
-                onVirtualizerChange = { v -> viewModel.updateAudioSettings { it.copy(virtualizerStrength = v) } },
-                onLoudnessChange = { v -> viewModel.updateAudioSettings { it.copy(loudnessGainMb = v) } }
-            )
-        }
-
-        if (state.isQueueOpen) {
-            QueueSheet(
-                state = state,
-                onDismiss = { viewModel.setQueueOpen(false) },
-                onPlayTrack = { t, q -> viewModel.playTrack(t, q) },
-                onRemoveAt = { viewModel.removeFromQueue(it) },
-                onMove = { from, to -> viewModel.moveQueueItem(from, to) }
-            )
-        }
-
-        if (state.isSliderStyleModalOpen) {
-            SliderStyleSheet(
-                current = state.settings.sliderStyle,
-                visualizerLevels = state.player.visualizerLevels,
-                isEs = s.isEs,
-                onSelect = { style -> viewModel.setSliderStyle(style) },
-                onDismiss = { viewModel.setSliderStyleModalOpen(false) }
-            )
-        }
-
-        state.contextTrack?.let { track ->
-            TrackContextSheet(
-                track = track,
-                state = state,
-                onDismiss = { viewModel.setContextTrack(null) },
-                onPlayNext = { viewModel.addToQueueNext(track) },
-                onAddToQueue = { viewModel.addToQueueEnd(track) },
-                onAddToPlaylist = { viewModel.setAddToPlaylistTrack(track) },
-                onStartRadio = { viewModel.startRadioForTrack(track) },
-                onEdit = { viewModel.setEditTrackTarget(track) },
-                onShare = {
-                    if (state.player.currentTrack?.id != track.id) viewModel.playTrack(track)
-                    viewModel.setShareModalOpen(true)
-                },
-                onDelete = { viewModel.deleteTrack(track.id) }
-            )
-        }
-
-        if (state.isSleepTimerOpen) {
-            SleepTimerDialog(
-                onDismiss = { viewModel.setSleepTimerOpen(false) },
-                onSelectMinutes = { viewModel.setSleepTimer(it) }
-            )
-        }
-
-        if (state.isShareModalOpen && state.player.currentTrack != null) {
-            ShareTrackDialog(
-                track = state.player.currentTrack,
-                onDismiss = { viewModel.setShareModalOpen(false) }
-            )
-        }
-
-        if (state.isSmartMixModalOpen) {
-            SmartMixDialog(
-                onDismiss = { viewModel.setSmartMixModalOpen(false) },
-                onLaunchMood = { viewModel.launchSmartMix(it) }
-            )
-        }
-
-        if (state.isImportModalOpen) {
-            ImportUrlDialog(
-                onDismiss = { viewModel.setImportModalOpen(false) },
-                onImport = { url, title -> viewModel.importDirectUrl(url, title) }
-            )
-        }
-
-        state.editTrackTarget?.let { target ->
-            EditTrackDialog(
-                track = target,
-                onDismiss = { viewModel.setEditTrackTarget(null) },
-                onSave = { viewModel.saveEditedTrack(it) }
-            )
-        }
-override fun onNewIntent(intent: Intent) {
-    super.onNewIn
+                onOpenEq = { viewModel.setEqOpen(t
