@@ -1,409 +1,421 @@
- private val viewModel: MainViewModel by viewModels()
+ package app.melodic.player;
 
-override fun onCreate(savedInstanceState: Bundle?) {
-    super.onCreate(savedInstanceState)
-    enableEdgeToEdge()
-    handleIncomingAudioIntent(intent)
+import android.app.PictureInPictureParams;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.content.res.Configuration;
+import android.graphics.Color;
+import android.media.AudioManager;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.Rational;
+import android.view.View;
+import android.view.WindowManager;
+import android.webkit.CookieManager;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import androidx.activity.OnBackPressedCallback;
+import androidx.core.content.ContextCompat;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
+import com.getcapacitor.BridgeActivity;
+import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import org.json.JSONObject;
 
-    setContent {
-        val state by viewModel.uiState.collectAsStateWithLifecycle()
-        MelodicTheme(accentHex = state.settings.accentHex) {
-            MelodicRoot(state = state, viewModel = viewModel)
+public class MainActivity extends BridgeActivity {
+    private final Handler keepAliveHandler = new Handler(Looper.getMainLooper());
+    private final Runnable resumeWebViewTask = this::applyWebViewResume;
+    private volatile boolean isActivityInForeground = true;
+    private final Runnable autoHandoffTask = this::triggerAutoHandoffIfNeeded;
+    private int cachedSafeTopDp = -1;
+    private int cachedSafeBottomDp = -1;
+    private int cachedSafeLeftDp = -1;
+    private int cachedSafeRightDp = -1;
+
+    @Override
+    public void onCreate(Bundle savedInstanceState) {
+        AppProtection.init(this);
+        registerPlugin(MelodicAudioPlugin.class);
+        super.onCreate(savedInstanceState);
+
+        setVolumeControlStream(AudioManager.STREAM_MUSIC);
+        WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
+        getWindow().setStatusBarColor(Color.TRANSPARENT);
+        getWindow().setNavigationBarColor(Color.parseColor("#070708"));
+
+        WindowInsetsControllerCompat insetsController =
+                WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+        if (insetsController != null) {
+            insetsController.setAppearanceLightStatusBars(false);
+            insetsController.setAppearanceLightNavigationBars(false);
         }
-    }
-}
 
-override fun onNewIntent(intent: Intent) {
-    super.onNewIntent(intent)
-    handleIncomingAudioIntent(intent)
-}
-
-private fun handleIncomingAudioIntent(intent: Intent?) {
-    if (intent?.action == Intent.ACTION_VIEW) {
-        intent.data?.let { uri ->
-            viewModel.importAudioFiles(listOf(uri))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            WindowManager.LayoutParams lp = getWindow().getAttributes();
+            lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            getWindow().setAttributes(lp);
         }
-    }
-}LaunchedEffect(state.toastMessage) {
-    val msg = state.toastMessage
-    if (msg != null) {
-        snackbarHostState.showSnackbar(msg)
-        viewModel.consumeToast()
-    }
-}
 
-val navItems = remember(s) {
-    listOf(
-        Triple(NavTab.HOME, s.navHome, Icons.Rounded.Home),
-        Triple(NavTab.SEARCH, s.navSearch, Icons.Rounded.Search),
-        Triple(NavTab.LIBRARY, s.navLibrary, Icons.Rounded.LibraryMusic),
-        Triple(NavTab.STREAMING, s.navStreaming, Icons.Rounded.Podcasts),
-        Triple(NavTab.SETTINGS, s.navSettings, Icons.Rounded.Settings)
-    )
-}
+        View rootContent = findViewById(android.R.id.content);
+        if (rootContent != null) {
+            rootContent.setBackgroundColor(Color.parseColor("#070708"));
+            ViewCompat.setOnApplyWindowInsetsListener(rootContent, (view, windowInsets) -> {
+                Insets bars = windowInsets.getInsets(
+                        WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout()
+                );
+                Insets ime = windowInsets.getInsets(WindowInsetsCompat.Type.ime());
+                float density = Math.max(1f, view.getResources().getDisplayMetrics().density);
+                cachedSafeTopDp = Math.max(0, Math.round(bars.top / density));
+                cachedSafeBottomDp = Math.max(0, Math.round(bars.bottom / density));
+                cachedSafeLeftDp = Math.max(0, Math.round(bars.left / density));
+                cachedSafeRightDp = Math.max(0, Math.round(bars.right / density));
+                int imeExtra = Math.max(0, ime.bottom - bars.bottom);
+                view.setPadding(0, 0, 0, imeExtra);
+                injectSafeAreaInsetsToWebView();
+                return windowInsets;
+            });
+            ViewCompat.requestApplyInsets(rootContent);
+        }
 
-BoxWithConstraints(
-    modifier = Modifier
-        .fillMaxSize()
-        .background(ObsidianBg)
-) {
-    val isExpanded = maxWidth >= 600.dp
-
-    Scaffold(
-        containerColor = ObsidianBg,
-        contentWindowInsets = WindowInsets.safeDrawing,
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-        bottomBar = {
-            if (!isExpanded) {
-                Column(
-                    modifier = Modifier
-                        .background(Color(0xE80A0B0F))
-                        .navigationBarsPadding()
-                ) {
-                    state.player.currentTrack?.let { current ->
-                        val progress = if (state.player.durationMs > 0L) {
-                            (state.player.positionMs.toFloat() / state.player.durationMs.toFloat()).coerceIn(0f, 1f)
-                        } else 0f
-                        MiniPlayerBar(
-                            track = current,
-                            isPlaying = state.player.isPlaying,
-                            isBuffering = state.player.isBuffering,
-                            isLiked = current.id in state.likedTrackIds,
-                            progress = progress,
-                            bgStyle = state.settings.miniPlayerBgStyle,
-                            capsule = state.settings.miniPlayerCapsule,
-                            onOpenPlayer = { viewModel.setFullPlayerOpen(true) },
-                            onTogglePlay = { viewModel.togglePlayPause() },
-                            onNext = { viewModel.nextTrack() },
-                            onToggleLike = { viewModel.toggleLike(current.id) },
-                            modifier = Modifier.padding(top = 6.dp, bottom = 6.dp)
-                        )
-                    }
-
-                    NavigationBar(
-                        containerColor = Color(0xFF0A0B0F),
-                        tonalElevation = 0.dp
-                    ) {
-                        navItems.forEach { (tab, label, icon) ->
-                            val selected = state.activeTab == tab
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = { viewModel.selectTab(tab) },
-                                icon = { Icon(icon, contentDescription = label) },
-                                label = { Text(label, maxLines = 1) },
-                                colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = colors.accent,
-                                    selectedTextColor = colors.accent,
-                                    indicatorColor = colors.accentSoft,
-                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-                                ),
-                                modifier = Modifier.testTag("nav_${tab.route}")
-                            )
-                        }
-                    }
-                }
+        if (this.bridge != null && this.bridge.getWebView() != null) {
+            WebView webView = this.bridge.getWebView();
+            WebView.setWebContentsDebuggingEnabled(false);
+            webView.setBackgroundColor(Color.parseColor("#070708"));
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
             }
+            CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
+            WebSettings settings = webView.getSettings();
+            settings.setJavaScriptEnabled(true);
+            settings.setMediaPlaybackRequiresUserGesture(false);
+            settings.setAllowFileAccess(true);
+            settings.setAllowContentAccess(true);
+            settings.setAllowFileAccessFromFileURLs(false);
+            settings.setAllowUniversalAccessFromFileURLs(false);
+            settings.setDomStorageEnabled(true);
+            settings.setDatabaseEnabled(true);
+            settings.setTextZoom(100);
+            settings.setSupportZoom(false);
+            settings.setBuiltInZoomControls(false);
+            settings.setDisplayZoomControls(false);
+            settings.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                settings.setOffscreenPreRaster(true);
+            }
+            webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
+            injectSafeAreaInsetsToWebView();
+            keepAliveHandler.postDelayed(this::injectSafeAreaInsetsToWebView, 400L);
+            keepAliveHandler.postDelayed(this::injectSafeAreaInsetsToWebView, 1200L);
         }
-    ) { innerPadding ->
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(top = innerPadding.calculateTopPadding())
-        ) {
-            if (isExpanded) {
-                NavigationRail(containerColor = Color(0xFF0A0B0F)) {
-                    navItems.forEach { (tab, label, icon) ->
-                        val selected = state.activeTab == tab
-                        NavigationRailItem(
-                            selected = selected,
-                            onClick = { viewModel.selectTab(tab) },
-                            icon = { Icon(icon, contentDescription = label) },
-                            label = { Text(label) },
-                            colors = NavigationRailItemDefaults.colors(
-                                selectedIconColor = colors.accent,
-                                selectedTextColor = colors.accent,
-                                indicatorColor = colors.accentSoft
-                            )
-                        )
-                    }
+
+        // Prevent pressing Back at app root from finishing MainActivity and killing active playback
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                WebView webView = bridge != null ? bridge.getWebView() : null;
+                if (webView != null && webView.canGoBack()) {
+                    webView.goBack();
+                    return;
                 }
+                if (MediaPlaybackService.isPlaybackActive) {
+                    moveTaskToBack(true);
+                    return;
+                }
+                setEnabled(false);
+                getOnBackPressedDispatcher().onBackPressed();
+                setEnabled(true);
             }
+        });
 
-            Box(modifier = Modifier.weight(1f).fillMaxSize()) {
-                val contentBottom = PaddingValues(bottom = innerPadding.calculateBottomPadding())
+        handleIncomingIntent(getIntent());
+    }
 
-                val activeCol = state.activeCollection
-                if (activeCol != null) {
-                    CollectionDetailScreen(
-                        collection = activeCol,
-                        state = state,
-                        bottomInset = contentBottom,
-                        onBack = { viewModel.closeCollection() },
-                        onPlayTrack = { t, q -> viewModel.playTrack(t, q) },
-                        onToggleLike = { viewModel.toggleLike(it) },
-                        onMoreTrack = { viewModel.setContextTrack(it) },
-                        onDeletePlaylist = { viewModel.deletePlaylist(it) }
-                    )
-                } else {
-                    when (state.activeTab) {
-                        NavTab.HOME -> HomeScreen(
-                            state = state,
-                            bottomInset = contentBottom,
-                            onPlayTrack = { t, q -> viewModel.playTrack(t, q) },
-                            onToggleLike = { viewModel.toggleLike(it) },
-                            onMoreTrack = { viewModel.setContextTrack(it) },
-                            onSourceFilter = { viewModel.setHomeSourceFilter(it) },
-                            onSelectGenre = { viewModel.setHomeGenre(it) },
-                            onOpenSmartMix = { viewModel.setSmartMixModalOpen(true) },
-                            onOpenEq = { viewModel.setEqOpen(true) },
-                            onOpenCollection = { viewModel.openCollection(it) }
-                        )
-                        NavTab.SEARCH -> SearchScreen(
-                            state = state,
-                            bottomInset = contentBottom,
-                            onQueryChange = { viewModel.setSearchQuery(it) },
-                            onSubmitSearch = { viewModel.executeSearch(it) },
-                            onSelectChip = { viewModel.setSearchChip(it) },
-                            onClearHistory = { viewModel.clearRecentSearches() },
-                            onPlayTrack = { t, q -> viewModel.playTrack(t, q) },
-                            onToggleLike = { viewModel.toggleLike(it) },
-                            onMoreTrack = { viewModel.setContextTrack(it) },
-                            onOpenCollection = { viewModel.openCollection(it) },
-                            onOpenImportUrl = { viewModel.setImportModalOpen(true) }
-                        )
-                        NavTab.LIBRARY -> LibraryScreen(
-                            state = state,
-                            bottomInset = contentBottom,
-                            onSelectSubtab = { viewModel.selectLibrarySubtab(it) },
-                            onSortChange = { viewModel.setLibrarySort(it) },
-                            onPlayTrack = { t, q -> viewModel.playTrack(t, q) },
-                            onToggleLike = { viewModel.toggleLike(it) },
-                            onMoreTrack = { viewModel.setContextTrack(it) },
-                            onCreatePlaylist = { name, desc -> viewModel.createPlaylist(name, desc) },
-                            onOpenCollection = { viewModel.openCollection(it) },
-                            onScanDevice = { viewModel.scanDeviceMediaStore() },
-                            onImportFiles = { viewModel.importAudioFiles(it) },
-                            onImportFolder = { viewModel.importFolderTree(it) },
-                            onFindDuplicates = { viewModel.scanDuplicates() },
-                            onDeleteSubscription = { viewModel.deleteSubscription(it) },
-                            onOpenImportModal = { viewModel.setImportModalOpen(true) }
-                        )
-                        NavTab.STREAMING -> StreamingScreen(
-                            state = state,
-                            bottomInset = contentBottom,
-                            onAddPlugin = { viewModel.addOrUpdatePlugin(it) },
-                            onSyncPlugin = { viewModel.syncPlugin(it) },
-                            onDeletePlugin = { viewModel.deletePlugin(it) },
-                            onAddNetworkStorage = { viewModel.addNetworkStorage(it) },
-                            onDeleteNetworkStorage = { viewModel.deleteNetworkStorage(it) },
-                            onToggleDlna = { on -> viewModel.updateSettings { it.copy(dlnaEnabled = on) } },
-                            onToggleCast = { on -> viewModel.updateSettings { it.copy(castEnabled = on) } },
-                            onOpenImportUrl = { viewModel.setImportModalOpen(true) }
-                        )
-                        NavTab.SETTINGS -> SettingsScreen(
-                            state = state,
-                            bottomInset = contentBottom,
-                            onUpdateSettings = { viewModel.updateSettings(it) },
-                            onOpenEq = { viewModel.setEqOpen(true) },
-                            onOpenSliderStyle = { viewModel.setSliderStyleModalOpen(true) },
-                            onExportBackup = { viewModel.exportBackupJsonFile() },
-                            onImportBackupJson = { viewModel.importBackupJson(it) },
-                            onClearCache = { viewModel.clearCache() },
-                            onFactoryReset = { viewModel.factoryReset() }
-                        )
-                    }
-                }
+    @Override
+    protected void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        isActivityInForeground = false;
+        MelodicAudioPlugin.emitAppBackground();
+        keepWebAudioAliveIfPlaying();
+    }
 
-                // Expanded layout mini player overlay
-                if (isExpanded && state.player.currentTrack != null) {
-                    val current = state.player.currentTrack
-                    val progress = if (state.player.durationMs > 0L) {
-                        (state.player.positionMs.toFloat() / state.player.durationMs.toFloat()).coerceIn(0f, 1f)
-                    } else 0f
-                    MiniPlayerBar(
-                        track = current,
-                        isPlaying = state.player.isPlaying,
-                        isBuffering = state.player.isBuffering,
-                        isLiked = current.id in state.likedTrackIds,
-                        progress = progress,
-                        bgStyle = state.settings.miniPlayerBgStyle,
-                        capsule = state.settings.miniPlayerCapsule,
-                        onOpenPlayer = { viewModel.setFullPlayerOpen(true) },
-                        onTogglePlay = { viewModel.togglePlayPause() },
-                        onNext = { viewModel.nextTrack() },
-                        onToggleLike = { viewModel.toggleLike(current.id) },
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .navigationBarsPadding()
-                            .padding(bottom = 12.dp)
-                    )
-                }
-            }
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (!hasFocus) {
+            keepWebAudioAliveIfPlaying(false);
         }
     }
 
-    // Full Screen Player Overlay
-    AnimatedVisibility(
-        visible = state.isFullPlayerOpen && state.player.currentTrack != null,
-        enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
-        exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()private fun handleIncomingAudioIntent(intent: Intent?) {
-        if (intent == null) return
+    @Override
+    public void onPictureInPictureModeChanged(boolean isInPictureInPictureMode, Configuration newConfig) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig);
+        MelodicAudioPlugin.emitPipModeChanged(isInPictureInPictureMode);
+        if (this.bridge != null && this.bridge.getWebView() != null) {
+            WebView webView = this.bridge.getWebView();
+            webView.onResume();
+            webView.resumeTimers();
+        }
+    }
+
+    public boolean enterPipModeIfSupported(int widthRatio, int heightRatio) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            return false;
+        }
         try {
-            when (intent.action) {
-                Intent.ACTION_VIEW -> {
-                    val uri = intent.data ?: return
-                    val scheme = uri.scheme?.lowercase()
-                    if (scheme == "content" || scheme == "file") {
-                        viewModel.importAudioFiles(listOf(uri))
-                    } else if (scheme == "http" || scheme == "https") {
-                        handleSharedWebLink(uri.toString())
-                    }
+            PackageManager pm = getPackageManager();
+            if (pm == null || !pm.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
+                return false;
+            }
+            int w = Math.max(1, widthRatio);
+            int h = Math.max(1, heightRatio);
+            double ratio = (double) w / (double) h;
+            if (ratio < 0.42 || ratio > 2.38) {
+                w = 16;
+                h = 9;
+            }
+            PictureInPictureParams params = new PictureInPictureParams.Builder()
+                    .setAspectRatio(new Rational(w, h))
+                    .build();
+            return enterPictureInPictureMode(params);
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    @Override
+    public void onPause() {
+        isActivityInForeground = false;
+        // Re-assert foreground service BEFORE BridgeActivity.onPause() pauses the WebView renderer
+        if (MediaPlaybackService.isPlaybackActive && !MediaPlaybackService.userPaused) {
+            try {
+                Intent keepAliveIntent = new Intent(this, MediaPlaybackService.class);
+                keepAliveIntent.setAction(MediaPlaybackService.ACTION_KEEP_ALIVE);
+                ContextCompat.startForegroundService(this, keepAliveIntent);
+            } catch (Exception ignored) {}
+        }
+        MelodicAudioPlugin.emitAppBackground();
+        super.onPause();
+        keepWebAudioAliveIfPlaying(true);
+    }
+
+    @Override
+    public void onStop() {
+        isActivityInForeground = false;
+        super.onStop();
+        keepWebAudioAliveIfPlaying(true);
+    }
+
+    @Override
+    public void onResume() {
+        isActivityInForeground = true;
+        keepAliveHandler.removeCallbacks(resumeWebViewTask);
+        keepAliveHandler.removeCallbacks(autoHandoffTask);
+        super.onResume();
+        if (this.bridge != null && this.bridge.getWebView() != null) {
+            WebView webView = this.bridge.getWebView();
+            webView.onResume();
+            webView.resumeTimers();
+            injectSafeAreaInsetsToWebView();
+        }
+        View rootContent = findViewById(android.R.id.content);
+        if (rootContent != null) {
+            ViewCompat.requestApplyInsets(rootContent);
+        }
+        if (MediaPlaybackService.isPlaybackActive && !MediaPlaybackService.userPaused) {
+            try {
+                Intent keepAliveIntent = new Intent(this, MediaPlaybackService.class);
+                keepAliveIntent.setAction(MediaPlaybackService.ACTION_KEEP_ALIVE);
+                ContextCompat.startForegroundService(this, keepAliveIntent);
+            } catch (Exception ignored) {
+                // Best-effort foreground service re-assertion
+            }
+        }
+        MelodicAudioPlugin.emitAppResume();
+        keepAliveHandler.postDelayed(MelodicAudioPlugin::emitAppResume, 250L);
+        keepAliveHandler.postDelayed(this::injectSafeAreaInsetsToWebView, 300L);
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        MelodicAudioPlugin.emitAppResume();
+        handleIncomingIntent(intent);
+    }
+
+    private void handleIncomingIntent(Intent intent) {
+        if (intent == null) return;
+        String candidate = extractIncomingMediaUrl(intent);
+        if (candidate == null || candidate.isEmpty()) return;
+        MelodicAudioPlugin.setPendingLaunchUrl(candidate);
+        MelodicAudioPlugin.emitIncomingUrl(candidate);
+        if (this.bridge != null && this.bridge.getWebView() != null) {
+            final WebView webView = this.bridge.getWebView();
+            final String safeJsArg = JSONObject.quote(candidate);
+            webView.post(() -> {
+                try {
+                    String js = "try{if(window.__melodicHandleIncomingUrl){window.__melodicHandleIncomingUrl("
+                            + safeJsArg
+                            + ");}}catch(_){}";
+                    webView.evaluateJavascript(js, null);
+                } catch (Exception ignored) {}
+            });
+        }
+    }
+
+    private static String extractIncomingMediaUrl(Intent intent) {
+        if (intent == null) return null;
+        String action = intent.getAction();
+        String raw = null;
+        if (Intent.ACTION_VIEW.equals(action) && intent.getDataString() != null) {
+            raw = intent.getDataString().trim();
+        } else if (Intent.ACTION_SEND.equals(action)) {
+            String shared = intent.getStringExtra(Intent.EXTRA_TEXT);
+            if (shared != null) {
+                Matcher m = Pattern.compile("https?://[^\\s<>\"']+", Pattern.CASE_INSENSITIVE).matcher(shared);
+                if (m.find()) {
+                    raw = m.group().trim();
+                } else if (shared.trim().toLowerCase(Locale.ROOT).startsWith("melodic://")) {
+                    raw = shared.trim();
                 }
-                Intent.ACTION_SEND -> {
-                    val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)
-                        ?.trim()
-                        .orEmpty()
-                    if (sharedText.isNotEmpty()) {
-                        val url = Regex("https?://\\S+").find(sharedText)?.value ?: sharedText
-                        handleSharedWebLink(url)
-                    }
+            }
+        }
+        if (raw == null || raw.isEmpty() || raw.length() > 2048) return null;
+        if ("app.melodic.player://oauth-done".equalsIgnoreCase(raw) || raw.toLowerCase(Locale.ROOT).startsWith("app.melodic.player://oauth-done")) {
+            return null;
+        }
+        try {
+            Uri uri = Uri.parse(raw);
+            String scheme = uri.getScheme() != null ? uri.getScheme().toLowerCase(Locale.ROOT) : "";
+            if ("melodic".equals(scheme)) {
+                return raw;
+            }
+            if ("http".equals(scheme) || "https".equals(scheme)) {
+                String host = uri.getHost() != null ? uri.getHost().toLowerCase(Locale.ROOT) : "";
+                if (
+                    host.equals("music.youtube.com") ||
+                    host.equals("www.youtube.com") ||
+                    host.equals("youtube.com") ||
+                    host.equals("m.youtube.com") ||
+                    host.equals("youtu.be") ||
+                    host.equals("open.spotify.com") ||
+                    host.equals("soundcloud.com") ||
+                    host.endsWith(".soundcloud.com")
+                ) {
+                    return raw;
                 }
             }
-        } catch (_: Throwable) {
+        } catch (Exception ignored) {
+            return null;
         }
+        return null;
     }
 
-    private fun handleSharedWebLink(rawUrl: String) {
-        val cleanUrl = rawUrl.trim().substringBefore("#")
-        val noQuery = cleanUrl.substringBefore("?")
-        val handleMatch = Regex(
-            "(?:music\\.|www\\.|m\\.)?youtube\\.com/(@[A-Za-z0-9._-]+)",
-            RegexOption.IGNORE_CASE
-        ).find(noQuery)
-
-        val searchTarget = when {
-            handleMatch != null -> handleMatch.groupValues[1]
-            cleanUrl.contains("youtube.com", ignoreCase = true) ||
-                cleanUrl.contains("youtu.be", ignoreCase = true) -> noQuery
-            else -> cleanUrl
+    private void injectSafeAreaInsetsToWebView() {
+        if (this.bridge == null || this.bridge.getWebView() == null) {
+            return;
         }
-
-        viewModel.selectTab(NavTab.SEARCH)
-        viewModel.setSearchQuery(searchTarget)
-        viewModel.executeSearch(searchTarget)
-    }
-    ) {
-        FullPlayerOverlay(
-            state = state,
-            onDismiss = { viewModel.setFullPlayerOpen(false) },
-            onTogglePlay = { viewModel.togglePlayPause() },
-            onNext = { viewModel.nextTrack() },
-            onPrevious = { viewModel.previousTrack() },
-            onSeekFraction = { frac ->
-                val target = (state.player.durationMs * frac).toLong()
-                viewModel.seekTo(target)
-            },
-            onSeekByMs = { viewModel.seekBy(it) },
-            onToggleLike = {
-                state.player.currentTrack?.id?.let { viewModel.toggleLike(it) }
-            },
-            onToggleShuffle = { viewModel.toggleShuffle() },
-            onCycleRepeat = { viewModel.cycleRepeatMode() },
-            onOpenEq = { viewModel.setEqOpen(true) },
-            onOpenQueue = { viewModel.setQueueOpen(true) },
-            onOpenSleepTimer = { viewModel.setSleepTimerOpen(true) },
-            onOpenSliderStyle = { viewModel.setSliderStyleModalOpen(true) },
-            onOpenShare = { viewModel.setShareModalOpen(true) },
-            onStartRadio = {
-                state.player.currentTrack?.let { viewModel.startRadioForTrack(it) }
-            },
-            onMoreTrack = {
-                state.player.currentTrack?.let { viewModel.setContextTrack(it) }
-            },
-            onFetchLyricsOnline = {
-                state.player.currentTrack?.let { viewModel.loadLyricsForTrack(it, forceOnline = true) }
-            },
-            onSaveCustomLyrics = { raw ->
-                state.player.currentTrack?.id?.let { viewModel.saveCustomLyrics(it, raw) }
+        if (cachedSafeTopDp < 0 && cachedSafeBottomDp < 0 && cachedSafeLeftDp < 0 && cachedSafeRightDp < 0) {
+            return;
+        }
+        final int top = Math.max(0, cachedSafeTopDp);
+        final int bottom = Math.max(0, cachedSafeBottomDp);
+        final int left = Math.max(0, cachedSafeLeftDp);
+        final int right = Math.max(0, cachedSafeRightDp);
+        WebView webView = this.bridge.getWebView();
+        webView.post(() -> {
+            try {
+                String js = "var r=document.documentElement.style;"
+                        + "r.setProperty('--safe-top','" + top + "px');"
+                        + "r.setProperty('--safe-bottom','" + bottom + "px');"
+                        + "r.setProperty('--safe-left','" + left + "px');"
+                        + "r.setProperty('--safe-right','" + right + "px');";
+                webView.evaluateJavascript(js, null);
+            } catch (Exception ignored) {
+                // Best-effort CSS inset sync
             }
-        )
+        });
     }
 
-    // Modal Sheets & Dialogs
-    if (state.isEqOpen) {
-        EqualizerSheet(
-            audio = state.settings.audio,
-            strings = s,
-            onDismiss = { viewModel.setEqOpen(false) },
-            onToggleEnabled = { on -> viewModel.updateAudioSettings { it.copy(eqEnabled = on) } },
-            onSelectBandCount = { c -> viewModel.updateAudioSettings { it.copy(eqBandCount = c) } },
-            onSelectPreset = { p -> viewModel.selectEqPreset(p) },
-            onBandGainChange = { idx, g -> viewModel.setEqBandGain(idx, g) },
-            onPreampChange = { p -> viewModel.updateAudioSettings { it.copy(preampprivate fun handleIncomingAudioIntent(intent: Intent?) {
-        if (intent?.action == Intent.ACTION_VIEW) {
-            intent.data?.let { uri ->
-                viewModel.importAudioFiles(listOf(uri))
-            }
+    @Override
+    public void onDestroy() {
+        keepAliveHandler.removeCallbacksAndMessages(null);
+        // If we are being destroyed (e.g. task removed / system reclaim) while playing, hand off natively
+        if (MediaPlaybackService.isPlaybackActive && !MediaPlaybackService.userPaused && !MediaPlaybackService.isNativePlayerActive() && MediaPlaybackService.hasCacheableNativeSource()) {
+            try {
+                Intent handoffIntent = new Intent(this, MediaPlaybackService.class);
+                handoffIntent.setAction(MediaPlaybackService.ACTION_AUTO_HANDOFF);
+                ContextCompat.startForegroundService(this, handoffIntent);
+            } catch (Exception ignored) {}
         }
-            }<uses-permission android:name="android.permission.INTERNET" />
-<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-<uses-permission android:name="android.permission.WAKE_LOCK" />
-<uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-<uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
-<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-<uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
-<uses-permission
-    android:name="android.permission.READ_EXTERNAL_STORAGE"
-    android:maxSdkVersion="32" />
-<uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+        super.onDestroy();
+    }
 
-<application
-    android:name=".MelodicApp"
-    android:allowBackup="true"
-    android:icon="@mipmap/ic_launcher"
-    android:roundIcon="@mipmap/ic_launcher_round"
-    android:label="@string/app_name"
-    android:supportsRtl="true"
-    android:theme="@style/Theme.Melodic"
-    android:usesCleartextTraffic="true">
+    private void triggerAutoHandoffIfNeeded() {
+        if (isActivityInForeground) return;
+        if (!MediaPlaybackService.isPlaybackActive || MediaPlaybackService.userPaused) return;
+        if (MediaPlaybackService.isNativePlayerActive()) return;
+        if (!MediaPlaybackService.hasCacheableNativeSource()) return;
 
-    <activity
-        android:name=".MainActivity"
-        android:exported="true"
-        android:launchMode="singleTop"
-        android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
-        android:windowSoftInputMode="adjustResize"
-        android:theme="@style/Theme.Melodic">
-        <intent-filter>
-            <action android:name="android.intent.action.MAIN" />
-            <category android:name="android.intent.category.LAUNCHER" />
-        </intent-filter>
-        <intent-filter>
-            <action android:name="android.intent.action.VIEW" />
-            <category android:name="android.intent.category.DEFAULT" />
-            <data android:scheme="content" />
-            <data android:scheme="file" />
-            <data android:mimeType="audio/*" />
-        </intent-filter>
-    </activity>
+        try {
+            Intent handoffIntent = new Intent(this, MediaPlaybackService.class);
+            handoffIntent.setAction(MediaPlaybackService.ACTION_AUTO_HANDOFF);
+            ContextCompat.startForegroundService(this, handoffIntent);
+        } catch (Exception ignored) {
+            // Best-effort native background handoff
+        }
+    }
 
-    <service
-        android:name=".audio.MelodicPlaybackService"
-        android:exported="true"
-        android:foregroundServiceType="mediaPlayback">
-        <intent-filter>
-            <action android:name="androidx.media3.session.MediaSessionService" />
-        </intent-filter>
-    </service>
+    private void applyWebViewResume() {
+        if (!MediaPlaybackService.isPlaybackActive || MediaPlaybackService.userPaused || MediaPlaybackService.isNativePlayerActive() || this.bridge == null || this.bridge.getWebView() == null) {
+            return;
+        }
+        WebView webView = this.bridge.getWebView();
+        webView.onResume();
+        webView.resumeTimers();
+    }
 
-    <provider
-        android:name="androidx.core.content.FileProvider"
-        android:authorities="${applicationId}.fileprovider"
-        android:exported="false"
-        android:grantUriPermissions="true">
-        <meta-data
-            android:name="android.support.FILE_PROVIDER_PATHS"
-            android:resource="@xml/file_paths" />
-    </provider>
-</application>
+    private void keepWebAudioAliveIfPlaying() {
+        keepWebAudioAliveIfPlaying(false);
+    }
+
+    private void keepWebAudioAliveIfPlaying(boolean allowAutoHandoff) {
+        if (!MediaPlaybackService.isPlaybackActive || MediaPlaybackService.userPaused) {
+            keepAliveHandler.removeCallbacks(resumeWebViewTask);
+            keepAliveHandler.removeCallbacks(autoHandoffTask);
+            return;
+        }
+
+        // Re-assert foreground service priority during background transition
+        try {
+            Intent keepAliveIntent = new Intent(this, MediaPlaybackService.class);
+            keepAliveIntent.setAction(MediaPlaybackService.ACTION_KEEP_ALIVE);
+            ContextCompat.startForegroundService(this, keepAliveIntent);
+        } catch (Exception ignored) {
+            // Best-effort foreground reinforcement
+        }
+
+        // Wait 2.5s after leaving the Activity before falling back to native MediaPlayer so
+        // dialogs, notification shade, keyboard, or brief app switches never interrupt playback.
+        if (allowAutoHandoff && !MediaPlaybackService.isNativePlayerActive() && MediaPlaybackService.hasCacheableNativeSource()) {
+            keepAliveHandler.removeCallbacks(autoHandoffTask);
+            keepAliveHandler.postDelayed(autoHandoffTask, 2500L);
+        }
+
+        if (!MediaPlaybackService.isNativePlayerActive()) {
+            applyWebViewResume();
+            keepAliveHandler.removeCallbacks(resumeWebViewTask);
+            keepAliveHandler.postDelayed(resumeWebViewTask, 120L);
+            keepAliveHandler.postDelayed(resumeWebViewTask, 450L);
+            keepAliveHandler.postDelayed(resumeWebViewTask, 1200L);
+        }
+    }
+}
