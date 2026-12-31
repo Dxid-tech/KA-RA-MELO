@@ -463,6 +463,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update { it.copy(onlineSearchResults = results, isSearchingOnline = false) }
         }
  }
+
+        viewModelScope.launch {
+            db.addRecentSearch(clean)
+            _uiState.update { it.copy(recentSearches = db.getRecentSearches()) }
+        }
+
+        searchJob?.cancel()
+        searchJob = viewModelScope.launch {
+            _uiState.update { it.copy(isSearchingOnline = true) }
+            val ytChannel = repo.resolveChannelInfo(clean)
+            if (ytChannel != null) {
+                db.upsertSubscription(ytChannel)
+                _uiState.update { it.copy(subscriptions = db.getAllSubscriptions()) }
+                showToast("Canal guardado: ${ytChannel.name}")
+            }
+            val results = repo.searchOnline(clean)
+            _uiState.update { it.copy(onlineSearchResults = results, isSearchingOnline = false) }
+        }
+ }
         
         viewModelScope.launch {
             db.addRecentSearch(clean)
