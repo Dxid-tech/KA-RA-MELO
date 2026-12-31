@@ -274,10 +274,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         playerController.addToQueueNext(track)
         showToast("Added to play next")
     }
+    
     fun addToQueueEnd(track: Track) {
         playerController.addToQueueEnd(track)
         showToast("Added to queue")
     }
+    
     fun removeFromQueue(index: Int) = playerController.removeFromQueue(index)
     fun moveQueueItem(from: Int, to: Int) = playerController.moveQueueItem(from, to)
     fun setSleepTimer(minutes: Int?) {
@@ -434,6 +436,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setSearchChip(chip: SearchChip) {
         _uiState.update { it.copy(searchChip = chip) }
     }
+    
  fun executeSearch(query: String) {
         val clean = query.trim()
         _uiState.update { it.copy(searchQuery = clean) }
