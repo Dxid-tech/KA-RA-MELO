@@ -37,6 +37,24 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.schabi.newpipe.extractor.MediaFormat
+import org.schabi.newpipe.extractor.NewPipe
+import org.schabi.newpipe.extractor.ServiceList
+import org.schabi.newpipe.extractor.channel.ChannelInfo
+import org.schabi.newpipe.extractor.channel.tabs.ChannelTabInfo
+import org.schabi.newpipe.extractor.channel.tabs.ChannelTabs
+import org.schabi.newpipe.extractor.downloader.Downloader
+import org.schabi.newpipe.extractor.downloader.Request as NpRequest
+import org.schabi.newpipe.extractor.downloader.Response as NpResponse
+import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
+import org.schabi.newpipe.extractor.localization.ContentCountry
+import org.schabi.newpipe.extractor.localization.Localization
+import org.schabi.newpipe.extractor.playlist.PlaylistInfo
+import org.schabi.newpipe.extractor.search.SearchInfo
+import org.schabi.newpipe.extractor.stream.AudioStream
+import org.schabi.newpipe.extractor.stream.DeliveryMethod
+import org.schabi.newpipe.extractor.stream.StreamInfo
+import org.schabi.newpipe.extractor.stream.StreamInfoItem
 import java.net.URLEncoder
 import java.util.UUID
 import java.util.concurrent.TimeUnit
@@ -49,11 +67,48 @@ data class YoutubeImportResult(
     val tracks: List<Track> = emptyList()
 )
 
+private class MelodicNewPipeDownloader(
+    private val client: OkHttpClient
+) : Downloader() {
+    override fun execute(request: NpRequest): NpResponse {
+        val method = request.httpMethod()
+        val data = request.dataToSend()
+        val body = if (method.equals("POST", true) || method.equals("PUT", true)) {
+            (data ?: ByteArray(0)).toRequestBody(null)
+        } else {
+            null
+        }
+        val builder = Request.Builder()
+            .method(method, body)
+            .url(request.url())
+            .header(
+                "User-Agent",
+                "Mozilla/5.0 (Windows NT 10.0; rv:128.0) Gecko/20100101 Firefox/128.0"
+            )
+        request.headers().forEach { (name, values) ->
+            builder.removeHeader(name)
+            values.forEach { value -> builder.addHeader(name, value) }
+        }
+        client.newCall(builder.build()).execute().use { resp ->
+            if (resp.code == 429) {
+                throw ReCaptchaException("reCaptcha Challenge requested", request.url())
+            }
+            return NpResponse(
+                resp.code,
+                resp.message,
+                resp.headers.toMultimap(),
+                resp.body?.string().orEmpty(),
+                resp.request.url.toString()
+            )
+        }
+    }
+}
+
 class DirectMusicRepository(
     private val context: Context,
     private val okHttp: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(18, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
         .followRedirects(true)
         .build()
 ) {
@@ -69,6 +124,28 @@ class DirectMusicRepository(
         "https://pipedapi.leptons.xyz"
     )
 
+    private val invidiousInstances = listOf(
+        "https://inv.nadeko.net",
+        "https://yewtu.be",
+        "https://invidious.fdn.fr",
+        "https://iv.ggtyler.dev",
+        "https://inv.tux.pizza"
+    )
+
+    private fun ensureNewPipe() {
+        if (NewPipe.getDownloader() == null) {
+            synchronized(DirectMusicRepository::class.java) {
+                if (NewPipe.getDownloader() == null) {
+                    NewPipe.init(
+                        MelodicNewPipeDownloader(okHttp),
+                        Localization.DEFAULT,
+                        ContentCountry.DEFAULT
+                    )
+                }
+            }
+        }
+    }
+
     private fun enc(value: String): String = URLEncoder.encode(value, "UTF-8")
 
     private suspend fun httpGet(
@@ -78,7 +155,10 @@ class DirectMusicRepository(
         runCatching {
             val req = Request.Builder()
                 .url(url)
-                .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36")
+                .header(
+                    "User-Agent",
+                    "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36"
+                )
                 .apply { headers.forEach { (k, v) -> header(k, v) } }
                 .build()
             okHttp.newCall(req).execute().use { resp ->
@@ -97,7 +177,10 @@ class DirectMusicRepository(
             val req = Request.Builder()
                 .url(url)
                 .post(body)
-                .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36")
+                .header(
+                    "User-Agent",
+                    "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36"
+                )
                 .apply { headers.forEach { (k, v) -> header(k, v) } }
                 .build()
             okHttp.newCall(req).execute().use { resp ->
@@ -106,13 +189,14 @@ class DirectMusicRepository(
         }.getOrNull()
     }
 
-    // ---- YouTube / YouTube Music Helpers ----
+    // ---- YouTube / YouTube Music / SoundCloud Helpers ----
 
     fun isYoutubeOrHandle(input: String): Boolean {
         val clean = input.trim()
         return clean.startsWith("@") ||
             clean.contains("youtube.com", ignoreCase = true) ||
-            clean.contains("youtu.be", ignoreCase = true)
+            clean.contains("youtu.be", ignoreCase = true) ||
+            clean.contains("soundcloud.com", ignoreCase = true)
     }
 
     fun extractYoutubeVideoId(input: String?): String? {
@@ -166,6 +250,20 @@ class DirectMusicRepository(
 
     suspend fun resolveChannelInfo(input: String): ImportedArtist? {
         val parsed = parseChannelHandle(input) ?: return null
+        val np = withContext(Dispatchers.IO) {
+            runCatching {
+                ensureNewPipe()
+                val info = ChannelInfo.getInfo(ServiceList.YouTube, parsed.sourceUrl)
+                parsed.copy(
+                    id = if (info.id.isNotBlank()) "sub_${info.id.lowercase()}" else parsed.id,
+                    name = info.name.takeIf { it.isNotBlank() } ?: parsed.name,
+                    avatarUrl = info.avatars.lastOrNull()?.url.orEmpty(),
+                    sourceUrl = info.url.ifBlank { parsed.sourceUrl }
+                )
+            }.getOrNull()
+        }
+        if (np != null) return np
+
         val piped = fetchPipedChannelJson(parsed)
         if (piped != null) {
             val cid = piped["id"]?.jsonPrimitive?.contentOrNull ?: parsed.id
@@ -184,10 +282,18 @@ class DirectMusicRepository(
     suspend fun importYoutubeSource(input: String): YoutubeImportResult? {
         val clean = input.trim().substringBefore("#")
 
+        if (clean.contains("soundcloud.com", ignoreCase = true)) {
+            return importSoundCloudUrl(clean)
+        }
+
         extractYoutubePlaylistId(clean)?.let { listId ->
-            val tracks = fetchYoutubePlaylist(listId)
+            val (plTitle, tracks) = fetchYoutubePlaylistWithTitle(listId)
             if (tracks.isNotEmpty()) {
-                return YoutubeImportResult(kind = "playlist", title = "Lista YouTube ($listId)", tracks = tracks)
+                return YoutubeImportResult(
+                    kind = "playlist",
+                    title = plTitle?.takeIf { it.isNotBlank() } ?: "Lista YouTube ($listId)",
+                    tracks = tracks
+                )
             }
         }
 
@@ -213,6 +319,37 @@ class DirectMusicRepository(
         return null
     }
 
+    private suspend fun importSoundCloudUrl(url: String): YoutubeImportResult? = withContext(Dispatchers.IO) {
+        ensureNewPipe()
+        runCatching {
+            val pl = PlaylistInfo.getInfo(ServiceList.SoundCloud, url)
+            val tracks = pl.relatedItems.mapNotNull { streamItemToSoundCloudTrack(it) }
+            if (tracks.isNotEmpty()) {
+                return@withContext YoutubeImportResult(
+                    kind = "playlist",
+                    title = pl.name.ifBlank { "SoundCloud Playlist" },
+                    tracks = tracks
+                )
+            }
+        }
+        runCatching {
+            val info = StreamInfo.getInfo(ServiceList.SoundCloud, url)
+            val streamUrl = pickBestNewPipeAudio(info)?.first ?: return@runCatching null
+            val track = Track(
+                id = "sc_${abs(url.hashCode())}",
+                title = info.name.ifBlank { "SoundCloud Track" },
+                artist = info.uploaderName.ifBlank { "SoundCloud" },
+                durationSec = info.duration.toDouble().coerceAtLeast(0.0),
+                coverUrl = info.thumbnails.lastOrNull()?.url.orEmpty(),
+                audioUrl = streamUrl,
+                platform = PlatformId.MONOCHROME.id,
+                codec = "MP3",
+                bitrateKbps = 128
+            )
+            YoutubeImportResult(kind = "video", title = track.title, tracks = listOf(track))
+        }.getOrNull()
+    }
+
     private suspend fun fetchPipedChannelJson(artist: ImportedArtist): JsonObject? {
         val handle = artist.handle.removePrefix("@")
         val paths = buildList {
@@ -234,6 +371,30 @@ class DirectMusicRepository(
     }
 
     private suspend fun fetchYoutubeChannel(base: ImportedArtist): Pair<ImportedArtist, List<Track>> {
+        val npResult = withContext(Dispatchers.IO) {
+            runCatching {
+                ensureNewPipe()
+                val info = ChannelInfo.getInfo(ServiceList.YouTube, base.sourceUrl)
+                val updated = base.copy(
+                    id = if (info.id.isNotBlank()) "sub_${info.id.lowercase()}" else base.id,
+                    name = info.name.takeIf { it.isNotBlank() } ?: base.name,
+                    avatarUrl = info.avatars.lastOrNull()?.url.orEmpty(),
+                    sourceUrl = info.url.ifBlank { base.sourceUrl }
+                )
+                val videoTab = info.tabs.firstOrNull { ChannelTabs.VIDEOS in it.contentFilters }
+                    ?: info.tabs.firstOrNull()
+                val tracks = if (videoTab != null) {
+                    val tabInfo = ChannelTabInfo.getInfo(ServiceList.YouTube, videoTab)
+                    tabInfo.relatedItems.filterIsInstance<StreamInfoItem>()
+                        .mapNotNull { streamItemToYoutubeTrack(it, updated.name) }
+                } else {
+                    emptyList()
+                }
+                updated to tracks
+            }.getOrNull()
+        }
+        if (npResult != null && npResult.second.isNotEmpty()) return npResult
+
         val piped = fetchPipedChannelJson(base)
         if (piped != null) {
             val cid = piped["id"]?.jsonPrimitive?.contentOrNull ?: ""
@@ -264,19 +425,105 @@ class DirectMusicRepository(
         return base to emptyList()
     }
 
-    private suspend fun fetchYoutubePlaylist(listId: String): List<Track> {
+    private suspend fun fetchYoutubePlaylistWithTitle(listId: String): Pair<String?, List<Track>> {
+        // 1) NewPipeExtractor (funciona directo con listas de YouTube y YouTube Music)
+        val npResult = withContext(Dispatchers.IO) {
+            runCatching {
+                ensureNewPipe()
+                val plUrl = "https://www.youtube.com/playlist?list=$listId"
+                val info = PlaylistInfo.getInfo(ServiceList.YouTube, plUrl)
+                val items = info.relatedItems.toMutableList()
+                if (info.hasNextPage() && info.nextPage != null) {
+                    runCatching {
+                        val next = PlaylistInfo.getMoreItems(ServiceList.YouTube, info.url, info.nextPage)
+                        items.addAll(next.items)
+                    }
+                }
+                val tracks = items.mapNotNull { streamItemToYoutubeTrack(it) }
+                val title = info.name.takeIf { it.isNotBlank() }
+                title to tracks
+            }.getOrNull()
+        }
+        if (npResult != null && npResult.second.isNotEmpty()) return npResult
+
+        // 2) Respaldo Invidious
+        for (inst in invidiousInstances) {
+            val body = httpGet("$inst/api/v1/playlists/$listId") ?: continue
+            val parsed = runCatching {
+                val obj = json.parseToJsonElement(body).jsonObject
+                val title = obj["title"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                val videos = obj["videos"]?.jsonArray ?: return@runCatching null
+                val tracks = videos.mapNotNull { elem ->
+                    val v = elem.jsonObject
+                    val vid = v["videoId"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                    val tTitle = v["title"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                    val author = v["author"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: "YouTube"
+                    val dur = v["lengthSeconds"]?.jsonPrimitive?.doubleOrNull ?: 0.0
+                    val thumb = v["videoThumbnails"]?.jsonArray?.firstOrNull()?.jsonObject
+                        ?.get("url")?.jsonPrimitive?.contentOrNull
+                        ?: "https://i.ytimg.com/vi/$vid/hqdefault.jpg"
+                    Track(
+                        id = "yt_$vid",
+                        title = tTitle,
+                        artist = author,
+                        durationSec = dur,
+                        coverUrl = thumb,
+                        youtubeId = vid,
+                        platform = PlatformId.YOUTUBE.id,
+                        codec = "AAC",
+                        bitrateKbps = 256
+                    )
+                }
+                if (tracks.isNotEmpty()) title to tracks else null
+            }.getOrNull()
+            if (parsed != null) return parsed
+        }
+
+        // 3) Respaldo Piped
         for (inst in pipedInstances) {
             val body = httpGet("$inst/playlists/$listId") ?: continue
-            val tracks = runCatching {
+            val parsed = runCatching {
                 val obj = json.parseToJsonElement(body).jsonObject
-                parsePipedStreamList(obj["relatedStreams"]?.jsonArray)
-            }.getOrNull().orEmpty()
-            if (tracks.isNotEmpty()) return tracks
+                val title = obj["name"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                val tracks = parsePipedStreamList(obj["relatedStreams"]?.jsonArray)
+                if (tracks.isNotEmpty()) title to tracks else null
+            }.getOrNull()
+            if (parsed != null) return parsed
         }
-        return fetchYoutubeFeed("https://www.youtube.com/feeds/videos.xml?playlist_id=$listId")
+
+        // 4) Respaldo RSS YouTube
+        val rss = fetchYoutubeFeed("https://www.youtube.com/feeds/videos.xml?playlist_id=$listId")
+        return null to rss
     }
 
     private suspend fun fetchSingleYoutubeVideo(videoId: String): Track? {
+        // 1) NewPipeExtractor
+        val npTrack = withContext(Dispatchers.IO) {
+            runCatching {
+                ensureNewPipe()
+                val info = StreamInfo.getInfo(
+                    ServiceList.YouTube,
+                    "https://www.youtube.com/watch?v=$videoId"
+                )
+                val picked = pickBestNewPipeAudio(info)
+                Track(
+                    id = "yt_$videoId",
+                    title = info.name.ifBlank { "YouTube Track" },
+                    artist = info.uploaderName.ifBlank { "YouTube" },
+                    durationSec = info.duration.toDouble().coerceAtLeast(0.0),
+                    coverUrl = info.thumbnails.lastOrNull()?.url
+                        ?: "https://i.ytimg.com/vi/$videoId/hqdefault.jpg",
+                    audioUrl = picked?.first.orEmpty(),
+                    youtubeId = videoId,
+                    platform = PlatformId.YOUTUBE.id,
+                    codec = picked?.second ?: "AAC",
+                    bitrateKbps = picked?.third ?: 256
+                )
+            }.getOrNull()
+        }
+        if (npTrack != null) return npTrack
+
+        // 2) Respaldo Piped
         for (inst in pipedInstances) {
             val body = httpGet("$inst/streams/$videoId") ?: continue
             val parsed = runCatching {
@@ -302,6 +549,36 @@ class DirectMusicRepository(
             }.getOrNull()
             if (parsed != null) return parsed
         }
+
+        // 3) Respaldo Invidious
+        for (inst in invidiousInstances) {
+            val body = httpGet("$inst/api/v1/videos/$videoId") ?: continue
+            val parsed = runCatching {
+                val obj = json.parseToJsonElement(body).jsonObject
+                val title = obj["title"]?.jsonPrimitive?.contentOrNull ?: return@runCatching null
+                val artist = obj["author"]?.jsonPrimitive?.contentOrNull ?: "YouTube"
+                val dur = obj["lengthSeconds"]?.jsonPrimitive?.doubleOrNull ?: 0.0
+                val thumb = obj["videoThumbnails"]?.jsonArray?.firstOrNull()?.jsonObject
+                    ?.get("url")?.jsonPrimitive?.contentOrNull
+                    ?: "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
+                val streamUrl = pickBestInvidiousAudioUrl(obj["adaptiveFormats"]?.jsonArray).orEmpty()
+                Track(
+                    id = "yt_$videoId",
+                    title = title,
+                    artist = artist,
+                    durationSec = dur,
+                    coverUrl = thumb,
+                    audioUrl = streamUrl,
+                    youtubeId = videoId,
+                    platform = PlatformId.YOUTUBE.id,
+                    codec = "AAC",
+                    bitrateKbps = 256
+                )
+            }.getOrNull()
+            if (parsed != null) return parsed
+        }
+
+        // 4) oEmbed metadatos
         val oembed = httpGet("https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=$videoId&format=json")
         if (oembed != null) {
             return runCatching {
@@ -320,6 +597,63 @@ class DirectMusicRepository(
             }.getOrNull()
         }
         return null
+    }
+
+    private fun pickBestNewPipeAudio(info: StreamInfo): Triple<String, String, Int>? {
+        val progressive = info.audioStreams
+            .filter { it.isUrl && it.content.isNotBlank() && it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP }
+            .ifEmpty { info.audioStreams.filter { it.isUrl && it.content.isNotBlank() } }
+        val best = progressive.sortedWith(
+            compareByDescending<AudioStream> { it.format == MediaFormat.M4A }
+                .thenByDescending { it.averageBitrate }
+        ).firstOrNull()
+        if (best != null) {
+            val codec = best.format?.name ?: "AAC"
+            val kbps = best.averageBitrate.takeIf { it > 0 } ?: 192
+            return Triple(best.content, codec, kbps)
+        }
+        val hls = info.hlsUrl
+        if (!hls.isNullOrBlank()) {
+            return Triple(hls, "HLS", 192)
+        }
+        return null
+    }
+
+    private fun streamItemToYoutubeTrack(item: StreamInfoItem, fallbackArtist: String = "YouTube"): Track? {
+        val vid = extractYoutubeVideoId(item.url) ?: return null
+        val title = item.name.takeIf { it.isNotBlank() } ?: return null
+        val artist = item.uploaderName?.takeIf { it.isNotBlank() } ?: fallbackArtist
+        val cover = item.thumbnails.lastOrNull()?.url?.takeIf { it.isNotBlank() }
+            ?: "https://i.ytimg.com/vi/$vid/hqdefault.jpg"
+        return Track(
+            id = "yt_$vid",
+            title = title,
+            artist = artist,
+            durationSec = item.duration.toDouble().coerceAtLeast(0.0),
+            coverUrl = cover,
+            youtubeId = vid,
+            platform = PlatformId.YOUTUBE.id,
+            codec = "AAC",
+            bitrateKbps = 256
+        )
+    }
+
+    private fun streamItemToSoundCloudTrack(item: StreamInfoItem): Track? {
+        val url = item.url.takeIf { it.isNotBlank() } ?: return null
+        val title = item.name.takeIf { it.isNotBlank() } ?: return null
+        val artist = item.uploaderName?.takeIf { it.isNotBlank() } ?: "SoundCloud"
+        val cover = item.thumbnails.lastOrNull()?.url.orEmpty()
+        return Track(
+            id = "sc_${abs(url.hashCode())}",
+            title = title,
+            artist = artist,
+            durationSec = item.duration.toDouble().coerceAtLeast(0.0),
+            coverUrl = cover,
+            audioUrl = url,
+            platform = PlatformId.MONOCHROME.id,
+            codec = "MP3",
+            bitrateKbps = 128
+        )
     }
 
     private suspend fun fetchYoutubeFeed(feedUrl: String): List<Track> {
@@ -376,7 +710,7 @@ class DirectMusicRepository(
         }
     }
 
-    // ---- Multi-Source Online Search (YouTube Music + Piped + Audius + Deezer + iTunes) ----
+    // ---- Multi-Source Online Search (YouTube Music + NewPipe + Piped + SoundCloud + Audius) ----
 
     suspend fun searchOnline(query: String): List<Track> = coroutineScope {
         val clean = query.trim()
@@ -390,15 +724,15 @@ class DirectMusicRepository(
         }
 
         val ytm = async { searchYouTubeMusicInnerTube(clean) }
+        val newpipeYt = async { searchNewPipeYouTube(clean) }
         val piped = async { searchPiped(clean) }
+        val soundcloud = async { searchNewPipeSoundCloud(clean) }
         val audius = async { searchAudius(clean) }
-        val deezer = async { searchDeezer(clean) }
-        val itunes = async { searchItunes(clean) }
 
         val merged = mutableListOf<Track>()
         val seenKeys = mutableSetOf<String>()
         val seenIds = mutableSetOf<String>()
-        listOf(ytm.await(), piped.await(), audius.await(), deezer.await(), itunes.await())
+        listOf(ytm.await(), newpipeYt.await(), piped.await(), soundcloud.await(), audius.await())
             .flatten()
             .forEach { track ->
                 val key = "${track.title.lowercase().trim()}|${track.artist.lowercase().trim()}"
@@ -409,18 +743,74 @@ class DirectMusicRepository(
         merged
     }
 
+    private suspend fun searchNewPipeYouTube(query: String): List<Track> = withContext(Dispatchers.IO) {
+        runCatching {
+            ensureNewPipe()
+            val qh = ServiceList.YouTube.searchQHFactory.fromQuery(query)
+            val info = SearchInfo.getInfo(ServiceList.YouTube, qh)
+            info.relatedItems.filterIsInstance<StreamInfoItem>()
+                .mapNotNull { streamItemToYoutubeTrack(it) }
+                .take(14)
+        }.getOrDefault(emptyList())
+    }
+
+    private suspend fun searchNewPipeSoundCloud(query: String): List<Track> = withContext(Dispatchers.IO) {
+        runCatching {
+            ensureNewPipe()
+            val qh = ServiceList.SoundCloud.searchQHFactory.fromQuery(query)
+            val info = SearchInfo.getInfo(ServiceList.SoundCloud, qh)
+            info.relatedItems.filterIsInstance<StreamInfoItem>()
+                .mapNotNull { streamItemToSoundCloudTrack(it) }
+                .take(8)
+        }.getOrDefault(emptyList())
+    }
+
     suspend fun resolvePlayableStream(track: Track): Track? {
-        if (track.audioUrl.isNotBlank() &&
-            !track.audioUrl.contains("youtube.com", ignoreCase = true) &&
-            !track.audioUrl.contains("youtu.be", ignoreCase = true) &&
-            !track.audioUrl.contains("jiosaavn", ignoreCase = true)
-        ) {
+        val isPreviewUrl = track.audioUrl.contains("dzcdn.net", ignoreCase = true) ||
+            track.audioUrl.contains("itunes.apple.com", ignoreCase = true)
+        val needsResolve = track.audioUrl.isBlank() ||
+            isPreviewUrl ||
+            track.audioUrl.contains("youtube.com", ignoreCase = true) ||
+            track.audioUrl.contains("youtu.be", ignoreCase = true) ||
+            track.audioUrl.contains("jiosaavn", ignoreCase = true) ||
+            track.audioUrl.contains("soundcloud.com", ignoreCase = true)
+
+        if (!needsResolve) {
             return track
+        }
+
+        // SoundCloud page URL -> stream completo con NewPipeExtractor
+        if (track.audioUrl.contains("soundcloud.com", ignoreCase = true)) {
+            val scResolved = withContext(Dispatchers.IO) {
+                runCatching {
+                    ensureNewPipe()
+                    val info = StreamInfo.getInfo(ServiceList.SoundCloud, track.audioUrl)
+                    val picked = pickBestNewPipeAudio(info) ?: return@runCatching null
+                    track.copy(
+                        audioUrl = picked.first,
+                        durationSec = if (info.duration > 0) info.duration.toDouble() else track.durationSec,
+                        codec = picked.second,
+                        bitrateKbps = picked.third
+                    )
+                }.getOrNull()
+            }
+            if (scResolved != null) return scResolved
         }
 
         val ytId = track.youtubeId?.takeIf { it.isNotBlank() } ?: extractYoutubeVideoId(track.audioUrl)
         if (ytId != null) {
-            resolveViaInnerTubePlayer(ytId)?.let { audioUrl ->
+            // 1) NewPipeExtractor (descifra n-param y signatureCipher -> canción completa)
+            resolveViaNewPipe(ytId)?.let { (audioUrl, codec, kbps, dur) ->
+                return track.copy(
+                    audioUrl = audioUrl,
+                    coverUrl = track.coverUrl.ifBlank { "https://i.ytimg.com/vi/$ytId/hqdefault.jpg" },
+                    durationSec = if (dur > 0.0) dur else track.durationSec,
+                    codec = codec,
+                    bitrateKbps = kbps
+                )
+            }
+            // 2) Respaldo Piped
+            resolveViaPiped(ytId)?.let { audioUrl ->
                 return track.copy(
                     audioUrl = audioUrl,
                     coverUrl = track.coverUrl.ifBlank { "https://i.ytimg.com/vi/$ytId/hqdefault.jpg" },
@@ -428,7 +818,17 @@ class DirectMusicRepository(
                     bitrateKbps = track.bitrateKbps ?: 192
                 )
             }
-            resolveViaPiped(ytId)?.let { audioUrl ->
+            // 3) Respaldo Invidious
+            resolveViaInvidious(ytId)?.let { audioUrl ->
+                return track.copy(
+                    audioUrl = audioUrl,
+                    coverUrl = track.coverUrl.ifBlank { "https://i.ytimg.com/vi/$ytId/hqdefault.jpg" },
+                    codec = "AAC",
+                    bitrateKbps = track.bitrateKbps ?: 192
+                )
+            }
+            // 4) Respaldo InnerTube Player
+            resolveViaInnerTubePlayer(ytId)?.let { audioUrl ->
                 return track.copy(
                     audioUrl = audioUrl,
                     coverUrl = track.coverUrl.ifBlank { "https://i.ytimg.com/vi/$ytId/hqdefault.jpg" },
@@ -441,21 +841,86 @@ class DirectMusicRepository(
         val query = "${track.title} ${track.artist}".trim()
         if (query.isEmpty()) return null
 
-        val candidates = searchAudius(query) + searchDeezer(query) + searchItunes(query)
-        val best = candidates.firstOrNull { it.audioUrl.isNotBlank() } ?: return null
+        // Si venía sin youtubeId o como preview de 30s, busca la canción completa en YouTube / SoundCloud / Audius
+        val npYtMatch = searchNewPipeYouTube(query).firstOrNull()
+        if (npYtMatch?.youtubeId != null && npYtMatch.youtubeId != ytId) {
+            resolveViaNewPipe(npYtMatch.youtubeId)?.let { (audioUrl, codec, kbps, dur) ->
+                return track.copy(
+                    audioUrl = audioUrl,
+                    youtubeId = npYtMatch.youtubeId,
+                    coverUrl = track.coverUrl.ifBlank { npYtMatch.coverUrl },
+                    durationSec = if (dur > 0.0) dur else npYtMatch.durationSec,
+                    codec = codec,
+                    bitrateKbps = kbps
+                )
+            }
+        }
+
+        val scMatch = searchNewPipeSoundCloud(query).firstOrNull()
+        if (scMatch != null && scMatch.audioUrl.contains("soundcloud.com", true)) {
+            val scResolved = withContext(Dispatchers.IO) {
+                runCatching {
+                    ensureNewPipe()
+                    val info = StreamInfo.getInfo(ServiceList.SoundCloud, scMatch.audioUrl)
+                    val picked = pickBestNewPipeAudio(info) ?: return@runCatching null
+                    track.copy(
+                        audioUrl = picked.first,
+                        coverUrl = track.coverUrl.ifBlank { scMatch.coverUrl },
+                        durationSec = if (info.duration > 0) info.duration.toDouble() else scMatch.durationSec,
+                        codec = picked.second,
+                        bitrateKbps = picked.third
+                    )
+                }.getOrNull()
+            }
+            if (scResolved != null) return scResolved
+        }
+
+        val audiusBest = searchAudius(query).firstOrNull { it.audioUrl.isNotBlank() } ?: return null
         return track.copy(
-            audioUrl = best.audioUrl,
-            coverUrl = track.coverUrl.ifBlank { best.coverUrl },
-            durationSec = if (track.durationSec > 0.0) track.durationSec else best.durationSec,
-            codec = best.codec ?: track.codec,
-            bitrateKbps = best.bitrateKbps ?: track.bitrateKbps
+            audioUrl = audiusBest.audioUrl,
+            coverUrl = track.coverUrl.ifBlank { audiusBest.coverUrl },
+            durationSec = if (audiusBest.durationSec > 0.0) audiusBest.durationSec else track.durationSec,
+            codec = audiusBest.codec ?: track.codec,
+            bitrateKbps = audiusBest.bitrateKbps ?: track.bitrateKbps
         )
+    }
+
+    private data class ResolvedNpStream(
+        val url: String,
+        val codec: String,
+        val kbps: Int,
+        val durationSec: Double
+    )
+
+    private suspend fun resolveViaNewPipe(videoId: String): ResolvedNpStream? = withContext(Dispatchers.IO) {
+        runCatching {
+            ensureNewPipe()
+            val info = StreamInfo.getInfo(
+                ServiceList.YouTube,
+                "https://www.youtube.com/watch?v=$videoId"
+            )
+            val picked = pickBestNewPipeAudio(info) ?: return@runCatching null
+            ResolvedNpStream(
+                url = picked.first,
+                codec = picked.second,
+                kbps = picked.third,
+                durationSec = info.duration.toDouble().coerceAtLeast(0.0)
+            )
+        }.getOrNull()
     }
 
     private suspend fun resolveViaInnerTubePlayer(videoId: String): String? {
         val clients = listOf(
-            Triple("ANDROID_VR", "1.60.19", "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"),
-            Triple("IOS", "19.45.4", "com.google.ios.youtube/19.45.4 (iPhone16,2; U; CPU iOS 18_1_0 like Mac OS X;)")
+            Triple(
+                "ANDROID_VR",
+                "1.60.19",
+                "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
+            ),
+            Triple(
+                "IOS",
+                "19.45.4",
+                "com.google.ios.youtube/19.45.4 (iPhone16,2; U; CPU iOS 18_1_0 like Mac OS X;)"
+            )
         )
         for ((name, version, ua) in clients) {
             val payload = buildJsonObject {
@@ -509,6 +974,35 @@ class DirectMusicRepository(
             if (!url.isNullOrBlank()) return url
         }
         return null
+    }
+
+    private suspend fun resolveViaInvidious(videoId: String): String? {
+        for (inst in invidiousInstances) {
+            val body = httpGet("$inst/api/v1/videos/$videoId") ?: continue
+            val url = runCatching {
+                val obj = json.parseToJsonElement(body).jsonObject
+                pickBestInvidiousAudioUrl(obj["adaptiveFormats"]?.jsonArray)
+            }.getOrNull()
+            if (!url.isNullOrBlank()) return url
+        }
+        return null
+    }
+
+    private fun pickBestInvidiousAudioUrl(arr: JsonArray?): String? {
+        if (arr == null) return null
+        val candidates = arr.mapNotNull { it.jsonObject }.filter {
+            val type = it["type"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val url = it["url"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            type.startsWith("audio/") && url.isNotBlank()
+        }
+        val best = candidates.sortedWith(
+            compareByDescending<JsonObject> {
+                it["type"]?.jsonPrimitive?.contentOrNull?.contains("audio/mp4") == true
+            }.thenByDescending {
+                it["bitrate"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: 0L
+            }
+        ).firstOrNull()
+        return best?.get("url")?.jsonPrimitive?.contentOrNull
     }
 
     private fun pickBestPipedAudioUrl(arr: JsonArray?): String? {
@@ -668,73 +1162,6 @@ class DirectMusicRepository(
             if (parsed.isNotEmpty()) return parsed
         }
         return emptyList()
-    }
-
-    private suspend fun searchDeezer(query: String): List<Track> {
-        val url = "https://api.deezer.com/search?q=${enc(query)}&limit=12"
-        val body = httpGet(url) ?: return emptyList()
-        return runCatching {
-            val arr = json.parseToJsonElement(body).jsonObject["data"]?.jsonArray ?: return@runCatching emptyList()
-            arr.mapNotNull { elem ->
-                val obj = elem.jsonObject
-                val id = obj["id"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-                val title = obj["title"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-                val preview = obj["preview"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-                val artist = obj["artist"]?.jsonObject?.get("name")?.jsonPrimitive?.contentOrNull ?: "Artist"
-                val albumObj = obj["album"]?.jsonObject
-                val album = albumObj?.get("title")?.jsonPrimitive?.contentOrNull ?: ""
-                val cover = albumObj?.get("cover_big")?.jsonPrimitive?.contentOrNull
-                    ?: albumObj?.get("cover_medium")?.jsonPrimitive?.contentOrNull ?: ""
-                Track(
-                    id = "deezer_$id",
-                    title = title,
-                    artist = artist,
-                    album = album,
-                    durationSec = 30.0,
-                    coverUrl = cover,
-                    audioUrl = preview,
-                    platform = PlatformId.MONOCHROME.id,
-                    codec = "MP3",
-                    bitrateKbps = 128,
-                    sampleRateHz = 44100
-                )
-            }
-        }.getOrDefault(emptyList())
-    }
-
-    private suspend fun searchItunes(query: String): List<Track> {
-        val url = "https://itunes.apple.com/search?term=${enc(query)}&media=music&entity=song&limit=10"
-        val body = httpGet(url) ?: return emptyList()
-        return runCatching {
-            val root = json.parseToJsonElement(body).jsonObject
-            val arr = root["results"]?.jsonArray ?: return@runCatching emptyList()
-            arr.mapNotNull { elem ->
-                val obj = elem.jsonObject
-                val id = obj["trackId"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-                val title = obj["trackName"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-                val artist = obj["artistName"]?.jsonPrimitive?.contentOrNull ?: "Unknown Artist"
-                val album = obj["collectionName"]?.jsonPrimitive?.contentOrNull ?: ""
-                val genre = obj["primaryGenreName"]?.jsonPrimitive?.contentOrNull ?: ""
-                val preview = obj["previewUrl"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-                val art = (obj["artworkUrl100"]?.jsonPrimitive?.contentOrNull ?: "")
-                    .replace("100x100bb", "600x600bb")
-                val durSec = (obj["trackTimeMillis"]?.jsonPrimitive?.doubleOrNull ?: 30000.0) / 1000.0
-                Track(
-                    id = "itunes_$id",
-                    title = title,
-                    artist = artist,
-                    album = album,
-                    genre = genre,
-                    durationSec = durSec.coerceAtMost(30.0),
-                    coverUrl = art,
-                    audioUrl = preview,
-                    platform = PlatformId.YANDEX.id,
-                    codec = "M4A",
-                    bitrateKbps = 256,
-                    sampleRateHz = 44100
-                )
-            }
-        }.getOrDefault(emptyList())
     }
 
     // ---- Lyrics (LRCLIB + LRC Parser) ----
