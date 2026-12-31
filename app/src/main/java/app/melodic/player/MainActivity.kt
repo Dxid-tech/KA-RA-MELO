@@ -121,17 +121,19 @@ class MainActivity : ComponentActivity() {
         } catch (_: Throwable) {
         }
     }
-
-    private fun handleSharedWebLink(rawUrl: String) {
+private fun handleSharedWebLink(rawUrl: String) {
         val cleanUrl = rawUrl.trim().substringBefore("#")
         val noQuery = cleanUrl.substringBefore("?")
         val handleMatch = Regex(
             "(?:music\\.|www\\.|m\\.)?youtube\\.com/(@[A-Za-z0-9._-]+)",
             RegexOption.IGNORE_CASE
         ).find(noQuery)
+        val hasVideoOrList = cleanUrl.contains("v=", ignoreCase = true) ||
+            cleanUrl.contains("list=", ignoreCase = true)
 
         val searchTarget = when {
             handleMatch != null -> handleMatch.groupValues[1]
+            hasVideoOrList -> cleanUrl
             cleanUrl.contains("youtube.com", ignoreCase = true) ||
                 cleanUrl.contains("youtu.be", ignoreCase = true) -> noQuery
             else -> cleanUrl
@@ -141,7 +143,6 @@ class MainActivity : ComponentActivity() {
         viewModel.setSearchQuery(searchTarget)
         viewModel.executeSearch(searchTarget)
     }
-}
 
 @Composable
 private fun MelodicRoot(
