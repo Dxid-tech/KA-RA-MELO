@@ -452,7 +452,7 @@ class DirectMusicRepository(
         )
     }
 
-    private suspend fun resolveViaInnerTubePlayer(videoId: String): String? {
+     private suspend fun resolveViaInnerTubePlayer(videoId: String): String? {
         val clients = listOf(
             Triple("ANDROID_VR", "1.60.19", "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"),
             Triple("IOS", "19.45.4", "com.google.ios.youtube/19.45.4 (iPhone16,2; U; CPU iOS 18_1_0 like Mac OS X;)")
@@ -468,4 +468,14 @@ class DirectMusicRepository(
                     }
                 }
             }.toString()
-  
+  private fun String.decodeHtml(): String =
+        this.replace("&amp;", "&")
+            .replace("&quot;", "\"")
+            .replace("&#039;", "'")
+            .replace("&#39;", "'")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+}
+
+Finalizad
+         o          o
