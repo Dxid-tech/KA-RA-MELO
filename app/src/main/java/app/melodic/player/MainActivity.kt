@@ -411,3 +411,4 @@ private fun MelodicRoot(
                     state.player.currentTrack?.id?.let { viewModel.saveCustomLyrics(it, raw) }
                 }
             )
+        }
