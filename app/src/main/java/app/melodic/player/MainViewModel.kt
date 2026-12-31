@@ -372,6 +372,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             showToast("Added to playlist")
         }
     }
+    
     fun removeTrackFromPlaylist(playlistId: String, trackId: String) {
         viewModelScope.launch {
             val updated = _uiState.value.playlists.map { pl ->
