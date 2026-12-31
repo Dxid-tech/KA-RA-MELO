@@ -86,8 +86,7 @@ data class MelodicUiState(
     val isScanningLocal: Boolean = false,
     val syncingPluginIds: Set<String> = emptySet(),
     val duplicateGroups: List<List<Track>> = emptyList(),
-    val toastMessage: String? = null
-) {
+    val toastMessage: String? = null) {
     val favoriteTracks: List<Track>
         get() = tracks.filter { it.id in likedTrackIds }
 
