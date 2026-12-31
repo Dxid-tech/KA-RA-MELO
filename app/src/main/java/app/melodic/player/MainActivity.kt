@@ -1,4 +1,4 @@
- package app.melodic.player
+package app.melodic.player
 
 import android.content.Intent
 import android.os.Bundle
@@ -393,4 +393,21 @@ private fun MelodicRoot(
                 },
                 onToggleShuffle = { viewModel.toggleShuffle() },
                 onCycleRepeat = { viewModel.cycleRepeatMode() },
-                onOpenEq = { viewModel.setEqOpen(t
+                onOpenEq = { viewModel.setEqOpen(true) },
+                onOpenQueue = { viewModel.setQueueOpen(true) },
+                onOpenSleepTimer = { viewModel.setSleepTimerOpen(true) },
+                onOpenSliderStyle = { viewModel.setSliderStyleModalOpen(true) },
+                onOpenShare = { viewModel.setShareModalOpen(true) },
+                onStartRadio = {
+                    state.player.currentTrack?.let { viewModel.startRadioForTrack(it) }
+                },
+                onMoreTrack = {
+                    state.player.currentTrack?.let { viewModel.setContextTrack(it) }
+                },
+                onFetchLyricsOnline = {
+                    state.player.currentTrack?.let { viewModel.loadLyricsForTrack(it, forceOnline = true) }
+                },
+                onSaveCustomLyrics = { raw ->
+                    state.player.currentTrack?.id?.let { viewModel.saveCustomLyrics(it, raw) }
+                }
+            )
