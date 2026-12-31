@@ -157,7 +157,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         loadInitialData()
-   }
+    }
 
     private fun loadInitialData() {
         viewModelScope.launch {
