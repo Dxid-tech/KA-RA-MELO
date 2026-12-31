@@ -121,7 +121,7 @@ class MainActivity : ComponentActivity() {
         } catch (_: Throwable) {
         }
     }
-private fun handleSharedWebLink(rawUrl: String) {
+ private fun handleSharedWebLink(rawUrl: String) {
         val cleanUrl = rawUrl.trim().substringBefore("#")
         val noQuery = cleanUrl.substringBefore("?")
         val handleMatch = Regex(
@@ -142,6 +142,7 @@ private fun handleSharedWebLink(rawUrl: String) {
         viewModel.selectTab(NavTab.SEARCH)
         viewModel.setSearchQuery(searchTarget)
         viewModel.executeSearch(searchTarget)
+ }
     }
 
 @Composable
