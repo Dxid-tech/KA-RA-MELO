@@ -50,6 +50,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.melodic.player.model.LibrarySubtab
 import app.melodic.player.model.NavTab
 import app.melodic.player.ui.components.MiniPlayerBar
 import app.melodic.player.ui.screens.AddToPlaylistDialog
@@ -113,7 +114,10 @@ class MainActivity : ComponentActivity() {
                         ?.trim()
                         .orEmpty()
                     if (sharedText.isNotEmpty()) {
-                        val url = Regex("https?://\\S+").find(sharedText)?.value ?: sharedText
+                        val url = Regex("https?://\\S+")
+                            .find(sharedText)?.value
+                            ?.trimEnd('.', ',', ';', ')', ']')
+                            ?: sharedText
                         handleSharedWebLink(url)
                     }
                 }
@@ -121,29 +125,49 @@ class MainActivity : ComponentActivity() {
         } catch (_: Throwable) {
         }
     }
- private fun handleSharedWebLink(rawUrl: String) {
+
+    private fun handleSharedWebLink(rawUrl: String) {
         val cleanUrl = rawUrl.trim().substringBefore("#")
         val noQuery = cleanUrl.substringBefore("?")
         val handleMatch = Regex(
             "(?:music\\.|www\\.|m\\.)?youtube\\.com/(@[A-Za-z0-9._-]+)",
             RegexOption.IGNORE_CASE
         ).find(noQuery)
-        val hasVideoOrList = cleanUrl.contains("v=", ignoreCase = true) ||
-            cleanUrl.contains("list=", ignoreCase = true)
+        val isChannel = handleMatch != null || cleanUrl.contains("/channel/", ignoreCase = true)
+        val isPlaylist = cleanUrl.contains("list=", ignoreCase = true)
+        val isVideoOrStream = cleanUrl.contains("v=", ignoreCase = true) ||
+            cleanUrl.contains("youtu.be/", ignoreCase = true) ||
+            cleanUrl.contains("/shorts/", ignoreCase = true) ||
+            cleanUrl.contains("soundcloud.com/", ignoreCase = true) ||
+            cleanUrl.endsWith(".m3u", ignoreCase = true) ||
+            cleanUrl.endsWith(".m3u8", ignoreCase = true)
 
-        val searchTarget = when {
-            handleMatch != null -> handleMatch.groupValues[1]
-            hasVideoOrList -> cleanUrl
-            cleanUrl.contains("youtube.com", ignoreCase = true) ||
-                cleanUrl.contains("youtu.be", ignoreCase = true) -> noQuery
-            else -> cleanUrl
+        if (isPlaylist || isChannel || isVideoOrStream) {
+            val importTarget = if (handleMatch != null && !isPlaylist) {
+                handleMatch.groupValues[1]
+            } else {
+                cleanUrl
+            }
+            if (isPlaylist) {
+                viewModel.selectTab(NavTab.LIBRARY)
+                viewModel.selectLibrarySubtab(LibrarySubtab.PLAYLISTS)
+            } else if (isChannel) {
+                viewModel.selectTab(NavTab.LIBRARY)
+            }
+            viewModel.showToast("Importando enlace...")
+            viewModel.importDirectUrl(importTarget)
+            return
         }
+
+        val searchTarget = if (cleanUrl.contains("youtube.com", ignoreCase = true) ||
+            cleanUrl.contains("youtu.be", ignoreCase = true)
+        ) noQuery else cleanUrl
 
         viewModel.selectTab(NavTab.SEARCH)
         viewModel.setSearchQuery(searchTarget)
         viewModel.executeSearch(searchTarget)
- }
     }
+}
 
 @Composable
 private fun MelodicRoot(
@@ -162,15 +186,13 @@ private fun MelodicRoot(
         }
     }
 
-    val navItems = remember(s) {
-        listOf(
-            Triple(NavTab.HOME, s.navHome, Icons.Rounded.Home),
-            Triple(NavTab.SEARCH, s.navSearch, Icons.Rounded.Search),
-            Triple(NavTab.LIBRARY, s.navLibrary, Icons.Rounded.LibraryMusic),
-            Triple(NavTab.STREAMING, s.navStreaming, Icons.Rounded.Podcasts),
-            Triple(NavTab.SETTINGS, s.navSettings, Icons.Rounded.Settings)
-        )
-    }
+    val navItems = listOf(
+        Triple(NavTab.HOME, s.navHome, Icons.Rounded.Home),
+        Triple(NavTab.SEARCH, s.navSearch, Icons.Rounded.Search),
+        Triple(NavTab.LIBRARY, s.navLibrary, Icons.Rounded.LibraryMusic),
+        Triple(NavTab.STREAMING, s.navStreaming, Icons.Rounded.Podcasts),
+        Triple(NavTab.SETTINGS, s.navSettings, Icons.Rounded.Settings)
+    )
 
     BoxWithConstraints(
         modifier = Modifier
@@ -413,7 +435,9 @@ private fun MelodicRoot(
                     state.player.currentTrack?.id?.let { viewModel.saveCustomLyrics(it, raw) }
                 }
             )
-        }// Modal Sheets & Dialogs
+        }
+
+        // Modal Sheets & Dialogs
         if (state.isEqOpen) {
             EqualizerSheet(
                 audio = state.settings.audio,
@@ -514,4 +538,4 @@ private fun MelodicRoot(
             )
         }
     }
-}     
+}
