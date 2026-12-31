@@ -434,24 +434,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setSearchChip(chip: SearchChip) {
         _uiState.update { it.copy(searchChip = chip) }
     }
-
-    fun executeSearch(query: String) {
+ fun executeSearch(query: String) {
         val clean = query.trim()
         _uiState.update { it.copy(searchQuery = clean) }
         if (clean.isEmpty()) {
             _uiState.update { it.copy(onlineSearchResults = emptyList(), isSearchingOnline = false) }
             return
-        }
-
-        // Detect YouTube channel/@handle import
-        val channel = repo.parseChannelHandle(clean)
-        if (channel != null) {
-            viewModelScope.launch {
-                db.upsertSubscription(channel)
-                val subs = db.getAllSubscriptions()
-                _uiState.update { it.copy(subscriptions = subs) }
-                showToast("Subscribed to ${channel.handle}")
-            }
         }
 
         viewModelScope.launch {
@@ -462,10 +450,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         searchJob?.cancel()
         searchJob = viewModelScope.launch {
             _uiState.update { it.copy(isSearchingOnline = true) }
+            val ytChannel = repo.resolveChannelInfo(clean)
+            if (ytChannel != null) {
+                db.upsertSubscription(ytChannel)
+                _uiState.update { it.copy(subscriptions = db.getAllSubscriptions()) }
+                showToast("Canal guardado: ${ytChannel.name}")
+            }
             val results = repo.searchOnline(clean)
             _uiState.update { it.copy(onlineSearchResults = results, isSearchingOnline = false) }
         }
-    }
+ }
 
     fun clearRecentSearches() {
         viewModelScope.launch {
