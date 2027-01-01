@@ -1,6 +1,9 @@
 package app.melodic.player
 
+import android.accounts.Account
+import android.accounts.AccountManager
 import android.content.Intent
+import com.google.android.gms.common.AccountPicker
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import com.google.android.gms.auth.api.identity.AuthorizationRequest
@@ -117,9 +120,26 @@ class MainActivity : ComponentActivity() {
         else viewModel.syncGoogleYouTube(token)
     }
 
+    private val accountPickerLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val name = result.data?.getStringExtra(AccountManager.KEY_ACCOUNT_NAME)
+        if (name.isNullOrBlank()) viewModel.showToast("Google: no se eligió cuenta")
+        else authorizeYouTube(Account(name, "com.google"))
+    }
+
+    // Siempre muestra el selector para poder elegir entre varias cuentas de Google.
     fun connectGoogleYouTube() {
+        val options = AccountPicker.AccountChooserOptions.Builder()
+            .setAllowableAccountsTypes(listOf("com.google"))
+            .build()
+        accountPickerLauncher.launch(AccountPicker.newChooseAccountIntent(options))
+    }
+
+    private fun authorizeYouTube(account: Account) {
         val request = AuthorizationRequest.builder()
             .setRequestedScopes(listOf(Scope("https://www.googleapis.com/auth/youtube.readonly")))
+            .setAccount(account)
             .build()
         Identity.getAuthorizationClient(this).authorize(request)
             .addOnSuccessListener { result ->
