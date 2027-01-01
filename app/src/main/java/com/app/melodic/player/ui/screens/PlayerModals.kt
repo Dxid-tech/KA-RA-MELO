@@ -1,5 +1,6 @@
 package com.app.melodic.player.ui.screens
 
+import com.app.melodic.player.data.CatalogData
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -1812,12 +1813,15 @@ private fun SocialShareButton(
     }
 }
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun SmartMixDialog(
+    isBusy: Boolean,
     onDismiss: () -> Unit,
-    onLaunchMood: (String) -> Unit
+    onLaunchMood: (String) -> Unit,
+    onLaunchAi: (String) -> Unit
 ) {
-    val moods = listOf("Melodic Techno", "Dark", "Deep", "House", "Indie", "Pop", "Progressive", "Techno")
+    var prompt by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
@@ -1827,16 +1831,29 @@ fun SmartMixDialog(
             }
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                moods.chunked(2).forEach { pair ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        pair.forEach { mood ->
-                            OutlinedButton(
-                                onClick = { onLaunchMood(mood) },
-                                modifier = Modifier.weight(1f),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
-                            ) { Text(mood, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                        }
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(
+                    value = prompt,
+                    onValueChange = { prompt = it },
+                    label = { Text("Crea un mix con IA: gustos, ánimo, artistas…") },
+                    modifier = Modifier.fillMaxWidth(),
+                    maxLines = 3
+                )
+                Button(
+                    onClick = { onLaunchAi(prompt) },
+                    enabled = prompt.isNotBlank() && !isBusy,
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text(if (isBusy) "Creando mix…" else "Crear mix con IA") }
+                Text("Géneros", style = MaterialTheme.typography.labelLarge)
+                androidx.compose.foundation.layout.FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CatalogData.GENRE_FILTERS.forEach { genre ->
+                        androidx.compose.material3.AssistChip(
+                            onClick = { onLaunchMood(genre) },
+                            label = { Text(genre, maxLines = 1) }
+                        )
                     }
                 }
             }

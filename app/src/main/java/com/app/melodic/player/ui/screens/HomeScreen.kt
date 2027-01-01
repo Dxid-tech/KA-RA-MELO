@@ -214,32 +214,6 @@ fun HomeScreen(
                         )
                     }
                 }
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    items(CatalogData.GENRE_FILTERS) { genre ->
-                        val selected = state.selectedHomeGenre == genre
-                        FilterChip(
-                            selected = selected,
-                            onClick = { onSelectGenre(genre) },
-                            label = { Text(genre, style = MaterialTheme.typography.labelLarge) },
-                            shape = RoundedCornerShape(20.dp),
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = colors.accentSoft,
-                                selectedLabelColor = colors.accent,
-                                containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                                labelColor = MaterialTheme.colorScheme.onSurfaceVariant
-                            ),
-                            border = FilterChipDefaults.filterChipBorder(
-                                enabled = true,
-                                selected = selected,
-                                borderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
-                                selectedBorderColor = colors.accent.copy(alpha = 0.7f)
-                            )
-                        )
-                    }
-                }
             }
         }
 
@@ -317,7 +291,10 @@ fun HomeScreen(
                                     modifier = Modifier
                                         .size(44.dp)
                                         .clip(CircleShape)
-                                        .clickable { onPlayTrack(filteredTracks.shuffled().first(), filteredTracks.shuffled()) },
+                                        .clickable {
+                                            val shuffled = filteredTracks.shuffled()
+                                            if (shuffled.isNotEmpty()) onPlayTrack(shuffled.first(), shuffled)
+                                        },
                                     color = Color.White.copy(alpha = 0.16f),
                                     shape = CircleShape
                                 ) {

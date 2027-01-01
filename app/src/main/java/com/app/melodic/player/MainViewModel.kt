@@ -80,6 +80,7 @@ data class MelodicUiState(
     val isSliderStyleModalOpen: Boolean = false,
     val isShareModalOpen: Boolean = false,
     val isSmartMixModalOpen: Boolean = false,
+    val isAiMixLoading: Boolean = false,
     val isImportModalOpen: Boolean = false,
     val contextTrack: Track? = null,
     val detailsTrack: Track? = null,
@@ -709,6 +710,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // Mix a partir de texto libre: cruza la biblioteca con búsqueda online según las palabras clave.
+    fun launchAiMix(prompt: String, targetCount: Int = 30) {
+        val clean = prompt.trim()
+        if (clean.isEmpty() || _uiState.value.isAiMixLoading) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isAiMixLoading = true) }
+            val terms = clean.lowercase()
+                .split(Regex("[^\\p{L}\\p{N}&]+"))
+                .filter { it.length > 2 && it !in AI_STOPWORDS }
+            val local = _uiState.value.tracks.filter { t ->
+                val hay = "${t.title} ${t.artist} ${t.genre}".lowercase()
+                terms.any { hay.contains(it) }
+            }
+            val online = runCatching { repo.searchOnline("$clean mix") }.getOrDefault(emptyList())
+            val pool = (local.shuffled().take(targetCount / 2) + online + local.shuffled())
+                .distinctBy { it.id }
+                .take(targetCount)
+            _uiState.update { it.copy(isAiMixLoading = false) }
+            if (pool.isEmpty()) {
+                showToast("No encontré canciones para ese mix")
+            } else {
+                playTrack(pool.first(), pool)
+                _uiState.update { it.copy(isSmartMixModalOpen = false, isFullPlayerOpen = true) }
+                showToast("Smart Mix IA: $clean")
+            }
+        }
+    }
+
     // ---- Local Audio Scan & Imports ----
 
     fun scanDeviceMediaStore() {
@@ -1270,3 +1299,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         super.onCleared()
     }
 }
+
+private val AI_STOPWORDS = setOf(
+    "para", "con", "una", "uno", "los", "las", "del", "que", "mix", "musica", "música",
+    "quiero", "algo", "the", "and", "for", "with", "some", "music", "want", "like"
+)

@@ -614,6 +614,8 @@ private fun MelodicRoot(
 
         if (state.isSmartMixModalOpen) {
             SmartMixDialog(
+                isBusy = state.isAiMixLoading,
+                onLaunchAi = { viewModel.launchAiMix(it) },
                 onDismiss = { viewModel.setSmartMixModalOpen(false) },
                 onLaunchMood = { viewModel.launchSmartMix(it) }
             )
