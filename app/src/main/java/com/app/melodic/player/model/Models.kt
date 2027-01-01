@@ -382,6 +382,7 @@ data class AppSettings(
     val pipedFallbackEnabled: Boolean = true,
     val pipedInstanceUrl: String = "https://pipedapi.kavin.rocks",
     val metrofuseEndpoint: String = "",
+    val innertubeEnabled: Boolean = true,
     val audio: AudioEngineSettings = AudioEngineSettings()
 )
 

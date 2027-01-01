@@ -161,7 +161,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     youtubeEnabled = settings.youtubeEnabled,
                     pipedFallbackEnabled = settings.pipedFallbackEnabled,
                     pipedInstanceUrl = settings.pipedInstanceUrl,
-                    metrofuseEndpoint = settings.metrofuseEndpoint
+                    metrofuseEndpoint = settings.metrofuseEndpoint,
+                    innertubeEnabled = settings.innertubeEnabled
                 )
                 playerController.updatePlaybackPrefs(
                     shuffle = settings.shuffleEnabled,

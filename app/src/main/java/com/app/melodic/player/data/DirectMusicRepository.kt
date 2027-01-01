@@ -135,13 +135,16 @@ class DirectMusicRepository(
     @Volatile private var pipedFallbackEnabled: Boolean = true
     @Volatile private var customPipedInstanceUrl: String = ""
     @Volatile private var metrofuseEndpoint: String = ""
+    @Volatile private var innertubeEnabled: Boolean = true
 
     fun updateSourceConfig(
         youtubeEnabled: Boolean,
         pipedFallbackEnabled: Boolean,
         pipedInstanceUrl: String,
-        metrofuseEndpoint: String
+        metrofuseEndpoint: String,
+        innertubeEnabled: Boolean = true
     ) {
+        this.innertubeEnabled = innertubeEnabled
         this.youtubeEnabled = youtubeEnabled
         this.pipedFallbackEnabled = pipedFallbackEnabled
         this.customPipedInstanceUrl = pipedInstanceUrl.trim().trimEnd('/')
@@ -1032,7 +1035,7 @@ class DirectMusicRepository(
             }
         }
 
-        val ytm = async { if (youtubeEnabled) searchYouTubeMusicInnerTube(clean) else emptyList() }
+        val ytm = async { if (youtubeEnabled && innertubeEnabled) searchYouTubeMusicInnerTube(clean) else emptyList() }
         val newpipeYt = async { if (youtubeEnabled) searchNewPipeYouTube(clean) else emptyList() }
         val piped = async { if (pipedFallbackEnabled) searchPiped(clean) else emptyList() }
         val soundcloud = async { searchNewPipeSoundCloud(clean) }

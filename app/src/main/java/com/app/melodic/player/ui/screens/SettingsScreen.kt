@@ -479,6 +479,12 @@ fun SettingsScreen(
                         onUpdateSettings { it.copy(youtubeEnabled = v) }
                     }
                     ToggleRow(
+                        label = if (s.isEs) "InnerTube (API de YouTube Music)" else "InnerTube (YouTube Music API)",
+                        checked = settings.innertubeEnabled
+                    ) { v ->
+                        onUpdateSettings { it.copy(innertubeEnabled = v) }
+                    }
+                    ToggleRow(
                         label = if (s.isEs) "Respaldo Piped / Invidious (además de NewPipe)" else "Piped / Invidious fallback (alongside NewPipe)",
                         checked = settings.pipedFallbackEnabled
                     ) { v ->
