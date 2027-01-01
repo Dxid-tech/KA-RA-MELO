@@ -77,9 +77,21 @@ fun HomeScreen(
     val s = state.strings
     val colors = LocalMelodicColors.current
 
-    val filteredTracks by remember(state.tracks, state.homeSourceFilter, state.selectedHomeGenre) {
+    // Todo el Inicio se alimenta de tu biblioteca: me gusta, playlists, historial e importados.
+    val libraryTracks = remember(state.tracks, state.likedTrackIds, state.playlists, state.recentHistoryIds) {
+        val bundled = CatalogData.BUNDLED_TRACKS.mapTo(HashSet()) { it.id }
+        val playlistIds = state.playlists.flatMapTo(HashSet()) { it.trackIds }
+        val mine = state.tracks.filter {
+            it.id !in bundled || it.id in state.likedTrackIds || it.id in playlistIds || it.playCount > 0
+        }
+        val recent = state.recentlyPlayedTracks
+        val liked = mine.filter { it.id in state.likedTrackIds }
+        (recent + liked + mine).distinctBy { it.id }.ifEmpty { state.tracks }
+    }
+
+    val filteredTracks by remember(libraryTracks, state.homeSourceFilter, state.selectedHomeGenre) {
         derivedStateOf {
-            state.tracks.filter { track ->
+            libraryTracks.filter { track ->
                 val srcOk = when (state.homeSourceFilter) {
                     HomeSourceFilter.ALL -> true
                     HomeSourceFilter.LOCAL -> track.isLocal
@@ -97,48 +109,39 @@ fun HomeScreen(
     val recentPlayed = state.recentlyPlayedTracks.take(8)
     val mostPlayed = state.mostPlayedTracks.take(6)
 
-    val dailyMixes = remember(state.tracks, s.isEs) {
-        listOf(
+    val dailyMixes = remember(libraryTracks, state.likedTrackIds, s.isEs) {
+        fun mix(id: String, title: String, subtitle: String, fallbackCover: String, list: List<Track>) =
             RemoteCollection(
-                id = "mix_discover",
-                title = if (s.isEs) "Descubrimiento" else "Discover",
-                subtitle = if (s.isEs) "Nuevos sonidos" else "Fresh picks",
+                id = id,
+                title = title,
+                subtitle = subtitle,
                 kind = "mix",
-                coverUrl = "res://img_cover_neon_synth",
-                tracks = state.tracks.shuffled().take(12),
-                description = if (s.isEs) "Selección diaria variada." else "A curated daily mix of fresh sounds."
-            ),
-            RemoteCollection(
-                id = "mix_night",
-                title = if (s.isEs) "Noche & Synth" else "Midnight Synth",
-                subtitle = "Melodic · Dark",
-                kind = "mix",
-                coverUrl = "res://img_hero_midnight_studio",
-                tracks = state.tracks.filter {
-                    it.genre.contains("techno", true) || it.genre.contains("dark", true) ||
-                        it.genre.contains("prog", true) || it.isLive
-                }.ifEmpty { state.tracks }.take(12)
-            ),
-            RemoteCollection(
-                id = "mix_chill",
-                title = if (s.isEs) "Chill & Lo-Fi" else "Chill & Lo-Fi",
-                subtitle = "Ambient · Indie",
-                kind = "mix",
-                coverUrl = "res://img_cover_lofi_rain",
-                tracks = state.tracks.filter {
-                    it.genre.contains("deep", true) || it.genre.contains("indie", true) ||
-                        it.genre.contains("house", true)
-                }.ifEmpty { state.tracks }.take(12)
-            ),
-            RemoteCollection(
-                id = "mix_energy",
-                title = if (s.isEs) "Energía" else "Party Mode",
-                subtitle = "House · Pop",
-                kind = "mix",
-                coverUrl = "res://img_cover_groove_radio",
-                tracks = state.tracks.filter { !it.isLive }.take(12)
+                coverUrl = list.firstOrNull { it.coverUrl.isNotBlank() }?.coverUrl ?: fallbackCover,
+                tracks = list
             )
-        )
+        fun byGenre(vararg keys: String) = libraryTracks.filter { t ->
+            keys.any { t.genre.contains(it, true) || t.title.contains(it, true) }
+        }
+        val liked = libraryTracks.filter { it.id in state.likedTrackIds }
+        buildList {
+            if (liked.isNotEmpty()) {
+                add(mix("mix_liked", if (s.isEs) "Tus me gusta" else "Your likes", "Melodic · ♥",
+                    "res://img_cover_velvet_echo", liked.shuffled().take(40)))
+            }
+            add(mix("mix_discover", if (s.isEs) "Descubrimiento" else "Discover", if (s.isEs) "De tu biblioteca" else "From your library",
+                "res://img_cover_neon_synth", libraryTracks.shuffled().take(30)))
+            add(mix("mix_rediscover", if (s.isEs) "Redescubre" else "Rediscover", if (s.isEs) "Hace tiempo que no suenan" else "Not played lately",
+                "res://img_cover_groove_radio", libraryTracks.sortedBy { it.lastPlayedAt }.take(30).shuffled()))
+            add(mix("mix_night", if (s.isEs) "Noche & Synth" else "Midnight Synth", "Melodic · Dark",
+                "res://img_hero_midnight_studio",
+                byGenre("techno", "dark", "prog").ifEmpty { libraryTracks }.take(30)))
+            add(mix("mix_chill", "Chill & Lo-Fi", "Ambient · Indie",
+                "res://img_cover_lofi_rain",
+                byGenre("deep", "indie", "house").ifEmpty { libraryTracks }.take(30)))
+            add(mix("mix_energy", if (s.isEs) "Energía" else "Party Mode", "House · Pop",
+                "res://img_cover_groove_radio",
+                libraryTracks.filter { !it.isLive }.shuffled().take(30)))
+        }
     }
 
     LazyColumn(
