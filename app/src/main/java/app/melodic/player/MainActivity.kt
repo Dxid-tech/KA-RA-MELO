@@ -11,18 +11,27 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LibraryMusic
@@ -31,15 +40,13 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -47,15 +54,24 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.melodic.player.model.LibrarySubtab
 import app.melodic.player.model.NavTab
 import app.melodic.player.ui.components.MiniPlayerBar
+import app.melodic.player.ui.screens.AddCollectionToPlaylistDialog
 import app.melodic.player.ui.screens.AddToPlaylistDialog
+import app.melodic.player.ui.screens.CollectionContextSheet
 import app.melodic.player.ui.screens.CollectionDetailScreen
+import app.melodic.player.ui.screens.EditPlaylistDialog
 import app.melodic.player.ui.screens.EditTrackDialog
 import app.melodic.player.ui.screens.EqualizerSheet
 import app.melodic.player.ui.screens.FullPlayerOverlay
@@ -188,13 +204,13 @@ private fun MelodicRoot(
         }
     }
 
-    val navItems = listOf(
+    val pillItems = listOf(
         Triple(NavTab.HOME, s.navHome, Icons.Rounded.Home),
-        Triple(NavTab.SEARCH, s.navSearch, Icons.Rounded.Search),
+        Triple(NavTab.STREAMING, if (s.isEs) "Radio" else s.navStreaming, Icons.Rounded.Podcasts),
         Triple(NavTab.LIBRARY, s.navLibrary, Icons.Rounded.LibraryMusic),
-        Triple(NavTab.STREAMING, s.navStreaming, Icons.Rounded.Podcasts),
         Triple(NavTab.SETTINGS, s.navSettings, Icons.Rounded.Settings)
     )
+    val railItems = pillItems + Triple(NavTab.SEARCH, s.navSearch, Icons.Rounded.Search)
 
     BoxWithConstraints(
         modifier = Modifier
@@ -206,53 +222,15 @@ private fun MelodicRoot(
         Scaffold(
             containerColor = ObsidianBg,
             contentWindowInsets = WindowInsets.safeDrawing,
-            snackbarHost = { SnackbarHost(snackbarHostState) },
-            bottomBar = {
-                if (!isExpanded) {
-                    Column(modifier = Modifier.background(Color(0xFF0A0B0F))) {
-                        state.player.currentTrack?.let { current ->
-                            val progress = if (state.player.durationMs > 0L) {
-                                (state.player.positionMs.toFloat() / state.player.durationMs.toFloat()).coerceIn(0f, 1f)
-                            } else 0f
-                            MiniPlayerBar(
-                                track = current,
-                                isPlaying = state.player.isPlaying,
-                                isBuffering = state.player.isBuffering,
-                                isLiked = current.id in state.likedTrackIds,
-                                progress = progress,
-                                bgStyle = state.settings.miniPlayerBgStyle,
-                                capsule = state.settings.miniPlayerCapsule,
-                                onOpenPlayer = { viewModel.setFullPlayerOpen(true) },
-                                onTogglePlay = { viewModel.togglePlayPause() },
-                                onNext = { viewModel.nextTrack() },
-                                onToggleLike = { viewModel.toggleLike(current.id) },
-                                modifier = Modifier.padding(top = 6.dp, bottom = 4.dp)
-                            )
-                        }
-                        NavigationBar(
-                            containerColor = Color(0xFF0A0B0F),
-                            tonalElevation = 0.dp
-                        ) {
-                            navItems.forEach { (tab, label, icon) ->
-                                val selected = state.activeTab == tab
-                                NavigationBarItem(
-                                    selected = selected,
-                                    onClick = { viewModel.selectTab(tab) },
-                                    icon = { Icon(icon, contentDescription = label) },
-                                    label = { Text(label, maxLines = 1) },
-                                    colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = colors.accent,
-                                        selectedTextColor = colors.accent,
-                                        indicatorColor = colors.accentSoft,
-                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-                                    ),
-                                    modifier = Modifier.testTag("nav_${tab.route}")
-                                )
-                            }
-                        }
-                    }
-                }
+            snackbarHost = {
+                SnackbarHost(
+                    hostState = snackbarHostState,
+                    modifier = Modifier.padding(
+                        bottom = if (!isExpanded) {
+                            if (state.player.currentTrack != null) 166.dp else 94.dp
+                        } else 16.dp
+                    )
+                )
             }
         ) { innerPadding ->
             Row(
@@ -262,7 +240,7 @@ private fun MelodicRoot(
             ) {
                 if (isExpanded) {
                     NavigationRail(containerColor = Color(0xFF0A0B0F)) {
-                        navItems.forEach { (tab, label, icon) ->
+                        railItems.forEach { (tab, label, icon) ->
                             val selected = state.activeTab == tab
                             NavigationRailItem(
                                 selected = selected,
@@ -280,7 +258,16 @@ private fun MelodicRoot(
                 }
 
                 Box(modifier = Modifier.weight(1f).fillMaxSize()) {
-                    val contentBottom = PaddingValues(bottom = innerPadding.calculateBottomPadding())
+                    val navInset = innerPadding.calculateBottomPadding()
+                    val hasFloatingMini = !isExpanded && state.player.currentTrack != null
+                    val contentBottom = PaddingValues(
+                        bottom = navInset + when {
+                            isExpanded && state.player.currentTrack != null -> 96.dp
+                            isExpanded -> 20.dp
+                            hasFloatingMini -> 168.dp
+                            else -> 96.dp
+                        }
+                    )
 
                     val activeCol = state.activeCollection
                     if (activeCol != null) {
@@ -293,6 +280,8 @@ private fun MelodicRoot(
                             onShufflePlay = { list -> viewModel.shufflePlay(list) },
                             onToggleLike = { viewModel.toggleLike(it) },
                             onMoreTrack = { viewModel.setContextTrack(it) },
+                            onMoreCollection = { viewModel.setContextCollection(it) },
+                            onAddAllToPlaylist = { viewModel.setAddToPlaylistCollection(it) },
                             onDeletePlaylist = { viewModel.deletePlaylist(it) }
                         )
                     } else {
@@ -334,6 +323,7 @@ private fun MelodicRoot(
                                 onMoreTrack = { viewModel.setContextTrack(it) },
                                 onCreatePlaylist = { name, desc -> viewModel.createPlaylist(name, desc) },
                                 onOpenCollection = { viewModel.openCollection(it) },
+                                onMoreCollection = { viewModel.setContextCollection(it) },
                                 onOpenSubscription = { sub -> viewModel.openSubscription(sub) },
                                 onScanDevice = { viewModel.scanDeviceMediaStore() },
                                 onImportFiles = { viewModel.importAudioFiles(it) },
@@ -364,6 +354,52 @@ private fun MelodicRoot(
                                 onImportBackupJson = { viewModel.importBackupJson(it) },
                                 onClearCache = { viewModel.clearCache() },
                                 onFactoryReset = { viewModel.factoryReset() }
+                            )
+                        }
+                    }
+
+                    // Floating translucent pill bottom bar + detached Search button (mobile)
+                    if (!isExpanded) {
+                        Column(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(
+                                            Color.Transparent,
+                                            Color(0x99070708),
+                                            Color(0xD9070708)
+                                        )
+                                    )
+                                )
+                                .navigationBarsPadding()
+                                .padding(bottom = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            state.player.currentTrack?.let { current ->
+                                val progress = if (state.player.durationMs > 0L) {
+                                    (state.player.positionMs.toFloat() / state.player.durationMs.toFloat()).coerceIn(0f, 1f)
+                                } else 0f
+                                MiniPlayerBar(
+                                    track = current,
+                                    isPlaying = state.player.isPlaying,
+                                    isBuffering = state.player.isBuffering,
+                                    isLiked = current.id in state.likedTrackIds,
+                                    progress = progress,
+                                    bgStyle = state.settings.miniPlayerBgStyle,
+                                    capsule = state.settings.miniPlayerCapsule,
+                                    onOpenPlayer = { viewModel.setFullPlayerOpen(true) },
+                                    onTogglePlay = { viewModel.togglePlayPause() },
+                                    onNext = { viewModel.nextTrack() },
+                                    onToggleLike = { viewModel.toggleLike(current.id) }
+                                )
+                            }
+                            FloatingGlassNavBar(
+                                items = pillItems,
+                                activeTab = state.activeTab,
+                                searchLabel = s.navSearch,
+                                onSelectTab = { tab -> viewModel.selectTab(tab) }
                             )
                         }
                     }
@@ -483,16 +519,41 @@ private fun MelodicRoot(
                 track = track,
                 state = state,
                 onDismiss = { viewModel.setContextTrack(null) },
+                onPlayNow = { viewModel.playTrack(track) },
+                onToggleLike = { viewModel.toggleLike(track.id) },
                 onPlayNext = { viewModel.addToQueueNext(track) },
                 onAddToQueue = { viewModel.addToQueueEnd(track) },
                 onAddToPlaylist = { viewModel.setAddToPlaylistTrack(track) },
                 onStartRadio = { viewModel.startRadioForTrack(track) },
                 onEdit = { viewModel.setEditTrackTarget(track) },
-                onShare = {
-                    if (state.player.currentTrack?.id != track.id) viewModel.playTrack(track)
-                    viewModel.setShareModalOpen(true)
-                },
+                onShare = { viewModel.setShareTrackTarget(track) },
                 onDelete = { viewModel.deleteTrack(track.id) }
+            )
+        }
+
+        state.contextCollection?.let { col ->
+            val pl = col.playlistId?.let { id -> state.playlists.firstOrNull { it.id == id } }
+            CollectionContextSheet(
+                collection = col,
+                playlist = pl,
+                state = state,
+                onDismiss = { viewModel.setContextCollection(null) },
+                onPlayAll = { viewModel.playTrackList(col.tracks) },
+                onShuffleAll = { viewModel.shufflePlay(col.tracks) },
+                onOpenCollection = { viewModel.openCollection(col) },
+                onStartRadio = { viewModel.startRadioForTracks(col.tracks, col.title) },
+                onPlayNext = { viewModel.addTracksToQueueNext(col.tracks) },
+                onAddToQueue = { viewModel.addTracksToQueueEnd(col.tracks) },
+                onAddAllToPlaylist = if (col.tracks.isNotEmpty()) {
+                    { viewModel.setAddToPlaylistCollection(col) }
+                } else null,
+                onEditPlaylist = pl?.let { target -> { viewModel.setEditPlaylistTarget(target) } },
+                onSyncPlaylist = pl?.takeIf { !it.sourceUrl.isNullOrBlank() }?.let { target ->
+                    { viewModel.refreshImportedPlaylist(target.id) }
+                },
+                onDeletePlaylist = if (col.isEditablePlaylist && col.playlistId != null) {
+                    { viewModel.deletePlaylist(col.playlistId) }
+                } else null
             )
         }
 
@@ -503,10 +564,14 @@ private fun MelodicRoot(
             )
         }
 
-        if (state.isShareModalOpen && state.player.currentTrack != null) {
+        val shareTarget = state.shareTrackTarget ?: if (state.isShareModalOpen) state.player.currentTrack else null
+        if (shareTarget != null) {
             ShareTrackDialog(
-                track = state.player.currentTrack,
-                onDismiss = { viewModel.setShareModalOpen(false) }
+                track = shareTarget,
+                onDismiss = {
+                    viewModel.setShareTrackTarget(null)
+                    viewModel.setShareModalOpen(false)
+                }
             )
         }
 
@@ -532,14 +597,142 @@ private fun MelodicRoot(
             )
         }
 
+        state.editPlaylistTarget?.let { target ->
+            EditPlaylistDialog(
+                playlist = target,
+                isEs = s.isEs,
+                onDismiss = { viewModel.setEditPlaylistTarget(null) },
+                onSave = { newName, newDesc -> viewModel.renameOrEditPlaylist(target.id, newName, newDesc) }
+            )
+        }
+
         state.addToPlaylistTrack?.let { target ->
             AddToPlaylistDialog(
                 track = target,
                 state = state,
                 onDismiss = { viewModel.setAddToPlaylistTrack(null) },
                 onAddToPlaylist = { plId, t -> viewModel.addTrackToPlaylist(plId, t) },
-                onCreateAndAdd = { name, t -> viewModel.createPlaylist(name, initialTrackId = t.id) }
+                onCreateAndAdd = { name, t -> viewModel.createPlaylistWithTracks(name, tracks = listOf(t)) }
             )
+        }
+
+        state.addToPlaylistCollection?.let { targetCol ->
+            AddCollectionToPlaylistDialog(
+                collection = targetCol,
+                state = state,
+                onDismiss = { viewModel.setAddToPlaylistCollection(null) },
+                onAddAllToPlaylist = { plId, list -> viewModel.addTracksToPlaylist(plId, list) },
+                onCreateAndAddAll = { name, desc, list -> viewModel.createPlaylistWithTracks(name, desc, list) }
+            )
+        }
+    }
+}
+
+@Composable
+private fun FloatingGlassNavBar(
+    items: List<Triple<NavTab, String, ImageVector>>,
+    activeTab: NavTab,
+    searchLabel: String,
+    onSelectTab: (NavTab) -> Unit
+) {
+    val pillShape = RoundedCornerShape(36.dp)
+    val glassBg = Color(0xC214161B)
+    val glassBorder = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        // Translucent floating pill with 4 destinations
+        Surface(
+            modifier = Modifier
+                .weight(1f)
+                .height(66.dp),
+            shape = pillShape,
+            color = glassBg,
+            border = glassBorder,
+            shadowElevation = 10.dp
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 5.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                items.forEach { (tab, label, icon) ->
+                    val selected = activeTab == tab
+                    val itemInteraction = remember { MutableInteractionSource() }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxSize()
+                            .clip(RoundedCornerShape(30.dp))
+                            .background(if (selected) Color.White.copy(alpha = 0.16f) else Color.Transparent)
+                            .clickable(
+                                interactionSource = itemInteraction,
+                                indication = null
+                            ) { onSelectTab(tab) }
+                            .testTag("nav_${tab.route}"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = label,
+                                tint = if (selected) Color.White else Color(0xFFB7BCC6),
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = label,
+                                fontSize = 11.sp,
+                                lineHeight = 12.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                color = if (selected) Color.White else Color(0xFFB7BCC6),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Detached circular Search button
+        val searchSelected = activeTab == NavTab.SEARCH
+        val searchInteraction = remember { MutableInteractionSource() }
+        Surface(
+            modifier = Modifier
+                .size(66.dp)
+                .clip(CircleShape)
+                .clickable(
+                    interactionSource = searchInteraction,
+                    indication = null
+                ) { onSelectTab(NavTab.SEARCH) }
+                .testTag("nav_${NavTab.SEARCH.route}"),
+            shape = CircleShape,
+            color = if (searchSelected) Color(0xDE242730) else glassBg,
+            border = BorderStroke(
+                width = if (searchSelected) 1.4.dp else 1.dp,
+                color = if (searchSelected) Color.White.copy(alpha = 0.34f) else Color.White.copy(alpha = 0.14f)
+            ),
+            shadowElevation = 10.dp
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Rounded.Search,
+                    contentDescription = searchLabel,
+                    tint = Color.White,
+                    modifier = Modifier.size(27.dp)
+                )
+            }
         }
     }
 }

@@ -34,6 +34,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
+import okhttp3.ConnectionPool
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -62,6 +63,7 @@ import org.schabi.newpipe.extractor.stream.StreamInfo
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
 import java.net.URLEncoder
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 
@@ -112,13 +114,22 @@ private class MelodicNewPipeDownloader(
 class DirectMusicRepository(
     private val context: Context,
     private val okHttp: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
+        .connectionPool(ConnectionPool(8, 5, TimeUnit.MINUTES))
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
+        .writeTimeout(10, TimeUnit.SECONDS)
+        .callTimeout(25, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
         .followRedirects(true)
         .build()
 ) {
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+    private val streamCache = ConcurrentHashMap<String, Pair<Long, Track>>()
+    private val lyricsCache = ConcurrentHashMap<String, LyricsResult>()
+    private val streamCacheTtlMs = 45L * 60L * 1000L
+    private val maxStreamCacheEntries = 250
+    private val maxLyricsCacheEntries = 300
 
     @Volatile private var youtubeEnabled: Boolean = true
     @Volatile private var pipedFallbackEnabled: Boolean = true
@@ -378,14 +389,15 @@ class DirectMusicRepository(
             val allItems = mutableListOf<StreamInfoItem>()
             allItems.addAll(pl.relatedItems)
             var nextPage: Page? = if (pl.hasNextPage()) pl.nextPage else null
-            var pages = 0
-            while (nextPage != null && pages < 120) {
+            val seenBatches = hashSetOf<String>()
+            while (nextPage != null) {
                 val currentPage = nextPage ?: break
-                pages++
                 val more = runCatching {
                     PlaylistInfo.getMoreItems(ServiceList.SoundCloud, pl.url, currentPage)
                 }.getOrNull() ?: break
                 if (more.items.isEmpty()) break
+                val sig = more.items.joinToString("|") { it.url.orEmpty() }
+                if (!seenBatches.add(sig)) break
                 allItems.addAll(more.items)
                 nextPage = if (more.hasNextPage()) more.nextPage else null
             }
@@ -399,33 +411,72 @@ class DirectMusicRepository(
             }
         }
 
-        // 2) SoundCloud Artist / User profile (todas sus pistas con paginación)
+        // 2) SoundCloud Artist / User profile (todas sus pestañas y playlists sin límite)
         runCatching {
             val ch = ChannelInfo.getInfo(ServiceList.SoundCloud, url)
             val allTracks = linkedMapOf<String, Track>()
-            val tabsToRead = ch.tabs.filter {
-                ChannelTabs.TRACKS in it.contentFilters || ChannelTabs.VIDEOS in it.contentFilters
+            val subPlaylistUrls = linkedSetOf<String>()
+            val tabsToRead = ch.tabs.filter { tab ->
+                tab.contentFilters.any { f ->
+                    f == ChannelTabs.TRACKS ||
+                        f == ChannelTabs.VIDEOS ||
+                        f.equals("albums", ignoreCase = true) ||
+                        f.equals("playlists", ignoreCase = true) ||
+                        f.equals("podcasts", ignoreCase = true)
+                }
             }.ifEmpty { listOfNotNull(ch.tabs.firstOrNull()) }
 
             for (tab in tabsToRead) {
                 val tabInfo = runCatching { ChannelTabInfo.getInfo(ServiceList.SoundCloud, tab) }.getOrNull() ?: continue
-                tabInfo.relatedItems.filterIsInstance<StreamInfoItem>()
-                    .mapNotNull { streamItemToSoundCloudTrack(it) }
-                    .forEach { allTracks.putIfAbsent(it.id, it) }
+                for (item in tabInfo.relatedItems) {
+                    when (item) {
+                        is StreamInfoItem -> streamItemToSoundCloudTrack(item)?.let { allTracks.putIfAbsent(it.id, it) }
+                        is PlaylistInfoItem -> if (item.url.isNotBlank()) subPlaylistUrls.add(item.url)
+                        else -> Unit
+                    }
+                }
 
                 var nextPage: Page? = if (tabInfo.hasNextPage()) tabInfo.nextPage else null
-                var pages = 0
-                while (nextPage != null && pages < 100) {
+                val seenBatches = hashSetOf<String>()
+                while (nextPage != null) {
                     val currentPage = nextPage ?: break
-                    pages++
                     val more = runCatching {
                         ChannelTabInfo.getMoreItems(ServiceList.SoundCloud, tab, currentPage)
                     }.getOrNull() ?: break
-                    val batch = more.items.filterIsInstance<StreamInfoItem>()
-                    if (batch.isEmpty()) break
-                    batch.mapNotNull { streamItemToSoundCloudTrack(it) }
-                        .forEach { allTracks.putIfAbsent(it.id, it) }
+                    if (more.items.isEmpty()) break
+                    val sig = more.items.joinToString("|") { it.url.orEmpty() }
+                    if (!seenBatches.add(sig)) break
+                    for (item in more.items) {
+                        when (item) {
+                            is StreamInfoItem -> streamItemToSoundCloudTrack(item)?.let { allTracks.putIfAbsent(it.id, it) }
+                            is PlaylistInfoItem -> if (item.url.isNotBlank()) subPlaylistUrls.add(item.url)
+                            else -> Unit
+                        }
+                    }
                     nextPage = if (more.hasNextPage()) more.nextPage else null
+                }
+            }
+
+            // Expandir TODOS los álbumes/playlists del perfil sin límite
+            for (plUrl in subPlaylistUrls) {
+                runCatching {
+                    val pl = PlaylistInfo.getInfo(ServiceList.SoundCloud, plUrl)
+                    pl.relatedItems.mapNotNull { streamItemToSoundCloudTrack(it) }
+                        .forEach { allTracks.putIfAbsent(it.id, it) }
+                    var plNext: Page? = if (pl.hasNextPage()) pl.nextPage else null
+                    val seenPlBatches = hashSetOf<String>()
+                    while (plNext != null) {
+                        val currentPage = plNext ?: break
+                        val more = runCatching {
+                            PlaylistInfo.getMoreItems(ServiceList.SoundCloud, pl.url, currentPage)
+                        }.getOrNull() ?: break
+                        if (more.items.isEmpty()) break
+                        val sig = more.items.joinToString("|") { it.url.orEmpty() }
+                        if (!seenPlBatches.add(sig)) break
+                        more.items.mapNotNull { streamItemToSoundCloudTrack(it) }
+                            .forEach { allTracks.putIfAbsent(it.id, it) }
+                        plNext = if (more.hasNextPage()) more.nextPage else null
+                    }
                 }
             }
 
@@ -505,33 +556,88 @@ class DirectMusicRepository(
                 )
 
                 val trackMap = linkedMapOf<String, Track>()
+                val subPlaylistIds = linkedSetOf<String>()
+                val subPlaylistUrls = linkedSetOf<String>()
+                val preferredFilters = listOf("tracks", "videos", "livestreams", "albums", "playlists", "podcasts", "shorts")
                 val candidateTabs = buildList {
-                    info.tabs.firstOrNull { ChannelTabs.TRACKS in it.contentFilters }?.let { add(it) }
-                    info.tabs.firstOrNull { ChannelTabs.VIDEOS in it.contentFilters }?.let { add(it) }
+                    for (filter in preferredFilters) {
+                        info.tabs.firstOrNull { tab ->
+                            tab.contentFilters.any { f -> f.equals(filter, ignoreCase = true) }
+                        }?.let { add(it) }
+                    }
                     if (isEmpty()) info.tabs.firstOrNull()?.let { add(it) }
                 }.distinct()
 
                 for (tab in candidateTabs) {
                     val tabInfo = runCatching { ChannelTabInfo.getInfo(ServiceList.YouTube, tab) }.getOrNull() ?: continue
-                    tabInfo.relatedItems.filterIsInstance<StreamInfoItem>()
-                        .mapNotNull { streamItemToYoutubeTrack(it, updated.name) }
-                        .forEach { trackMap.putIfAbsent(it.id, it) }
+                    for (item in tabInfo.relatedItems) {
+                        when (item) {
+                            is StreamInfoItem -> streamItemToYoutubeTrack(item, updated.name)?.let { trackMap.putIfAbsent(it.id, it) }
+                            is PlaylistInfoItem -> {
+                                if (item.url.isNotBlank()) {
+                                    val pid = extractYoutubePlaylistId(item.url)
+                                    if (pid != null) subPlaylistIds.add(pid) else subPlaylistUrls.add(item.url)
+                                }
+                            }
+                            else -> Unit
+                        }
+                    }
 
                     var nextPage: Page? = if (tabInfo.hasNextPage()) tabInfo.nextPage else null
-                    var pageCount = 0
-                    while (nextPage != null && pageCount < 80) {
+                    val seenBatches = hashSetOf<String>()
+                    while (nextPage != null) {
                         val currentPage = nextPage ?: break
-                        pageCount++
                         val more = runCatching {
                             ChannelTabInfo.getMoreItems(ServiceList.YouTube, tab, currentPage)
                         }.getOrNull() ?: break
-                        val batch = more.items.filterIsInstance<StreamInfoItem>()
-                        if (batch.isEmpty()) break
-                        batch.mapNotNull { streamItemToYoutubeTrack(it, updated.name) }
-                            .forEach { trackMap.putIfAbsent(it.id, it) }
+                        if (more.items.isEmpty()) break
+                        val sig = more.items.joinToString("|") { it.url.orEmpty() }
+                        if (!seenBatches.add(sig)) break
+                        for (item in more.items) {
+                            when (item) {
+                                is StreamInfoItem -> streamItemToYoutubeTrack(item, updated.name)?.let { trackMap.putIfAbsent(it.id, it) }
+                                is PlaylistInfoItem -> {
+                                    if (item.url.isNotBlank()) {
+                                        val pid = extractYoutubePlaylistId(item.url)
+                                        if (pid != null) subPlaylistIds.add(pid) else subPlaylistUrls.add(item.url)
+                                    }
+                                }
+                                else -> Unit
+                            }
+                        }
                         nextPage = if (more.hasNextPage()) more.nextPage else null
                     }
                 }
+
+                // Cargar canciones desde TODOS los álbumes y playlists del canal (sin límite, deduplicadas)
+                for (pid in subPlaylistIds) {
+                    runCatching {
+                        val (_, plTracks) = fetchYoutubePlaylistWithTitle(pid)
+                        plTracks.forEach { trackMap.putIfAbsent(it.id, it) }
+                    }
+                }
+                for (plUrl in subPlaylistUrls) {
+                    runCatching {
+                        val plInfo = PlaylistInfo.getInfo(ServiceList.YouTube, plUrl)
+                        plInfo.relatedItems.mapNotNull { streamItemToYoutubeTrack(it, updated.name) }
+                            .forEach { trackMap.putIfAbsent(it.id, it) }
+                        var plNext: Page? = if (plInfo.hasNextPage()) plInfo.nextPage else null
+                        val seenPlBatches = hashSetOf<String>()
+                        while (plNext != null) {
+                            val currentPage = plNext ?: break
+                            val more = runCatching {
+                                PlaylistInfo.getMoreItems(ServiceList.YouTube, plInfo.url, currentPage)
+                            }.getOrNull() ?: break
+                            if (more.items.isEmpty()) break
+                            val sig = more.items.joinToString("|") { it.url.orEmpty() }
+                            if (!seenPlBatches.add(sig)) break
+                            more.items.mapNotNull { streamItemToYoutubeTrack(it, updated.name) }
+                                .forEach { trackMap.putIfAbsent(it.id, it) }
+                            plNext = if (more.hasNextPage()) more.nextPage else null
+                        }
+                    }
+                }
+
                 updated to trackMap.values.toList()
             }.getOrNull()
         }
@@ -556,10 +662,10 @@ class DirectMusicRepository(
 
                 var nextToken = piped["nextpage"]?.jsonPrimitive?.contentOrNull
                 if (cid.isNotBlank() && !nextToken.isNullOrBlank()) {
-                    var pages = 0
-                    while (!nextToken.isNullOrBlank() && pages < 40) {
+                    val seenTokens = hashSetOf<String>()
+                    while (!nextToken.isNullOrBlank()) {
                         val token = nextToken?.takeIf { it.isNotBlank() } ?: break
-                        pages++
+                        if (!seenTokens.add(token)) break
                         var pageLoaded = false
                         for (inst in activePipedInstances()) {
                             val body = httpGet("$inst/nextpage/channel/$cid?nextpage=${enc(token)}") ?: continue
@@ -603,14 +709,15 @@ class DirectMusicRepository(
                 val allItems = mutableListOf<StreamInfoItem>()
                 allItems.addAll(info.relatedItems)
                 var nextPage: Page? = if (info.hasNextPage()) info.nextPage else null
-                var pageCount = 0
-                while (nextPage != null && pageCount < 150) {
+                val seenBatches = hashSetOf<String>()
+                while (nextPage != null) {
                     val currentPage = nextPage ?: break
-                    pageCount++
                     val more = runCatching {
                         PlaylistInfo.getMoreItems(ServiceList.YouTube, info.url, currentPage)
                     }.getOrNull() ?: break
                     if (more.items.isEmpty()) break
+                    val sig = more.items.joinToString("|") { it.url.orEmpty() }
+                    if (!seenBatches.add(sig)) break
                     allItems.addAll(more.items)
                     nextPage = if (more.hasNextPage()) more.nextPage else null
                 }
@@ -631,10 +738,10 @@ class DirectMusicRepository(
                 parsePipedStreamList(obj["relatedStreams"]?.jsonArray).forEach { trackMap.putIfAbsent(it.id, it) }
 
                 var nextToken = obj["nextpage"]?.jsonPrimitive?.contentOrNull
-                var pages = 0
-                while (!nextToken.isNullOrBlank() && pages < 60) {
+                val seenTokens = hashSetOf<String>()
+                while (!nextToken.isNullOrBlank()) {
                     val token = nextToken?.takeIf { it.isNotBlank() } ?: break
-                    pages++
+                    if (!seenTokens.add(token)) break
                     val nextBody = httpGet("$inst/nextpage/playlists/$listId?nextpage=${enc(token)}") ?: break
                     val nextObj = runCatching { json.parseToJsonElement(nextBody).jsonObject }.getOrNull() ?: break
                     val batch = parsePipedStreamList(nextObj["relatedStreams"]?.jsonArray)
@@ -646,12 +753,12 @@ class DirectMusicRepository(
             }
         }
 
-        // 3) Respaldo Invidious con paginación ?page=
+        // 3) Respaldo Invidious con paginación ?page= (sin límite)
         for (inst in invidiousInstances) {
             val trackMap = linkedMapOf<String, Track>()
             var resolvedTitle: String? = null
             var page = 1
-            while (page <= 30) {
+            while (true) {
                 val suffix = if (page == 1) "" else "?page=$page"
                 val body = httpGet("$inst/api/v1/playlists/$listId$suffix") ?: break
                 val batch = runCatching {
@@ -683,8 +790,9 @@ class DirectMusicRepository(
                     }
                 }.getOrDefault(emptyList())
                 if (batch.isEmpty()) break
+                val beforeSize = trackMap.size
                 batch.forEach { trackMap.putIfAbsent(it.id, it) }
-                if (batch.size < 90) break
+                if (trackMap.size == beforeSize || batch.size < 90) break
                 page++
             }
             if (trackMap.isNotEmpty()) return resolvedTitle to trackMap.values.toList()
@@ -1009,7 +1117,6 @@ class DirectMusicRepository(
             val info = SearchInfo.getInfo(ServiceList.YouTube, qh)
             info.relatedItems.filterIsInstance<StreamInfoItem>()
                 .mapNotNull { streamItemToYoutubeTrack(it) }
-                .take(40)
         }.getOrDefault(emptyList())
     }
 
@@ -1020,7 +1127,6 @@ class DirectMusicRepository(
             val info = SearchInfo.getInfo(ServiceList.SoundCloud, qh)
             info.relatedItems.filterIsInstance<StreamInfoItem>()
                 .mapNotNull { streamItemToSoundCloudTrack(it) }
-                .take(20)
         }.getOrDefault(emptyList())
     }
 
@@ -1088,6 +1194,35 @@ class DirectMusicRepository(
         if (!needsResolve) {
             return track
         }
+
+        val cacheKey = track.youtubeId?.takeIf { it.isNotBlank() }?.let { "yt:$it" } ?: track.id
+        val now = System.currentTimeMillis()
+        streamCache[cacheKey]?.let { (ts, cachedTrack) ->
+            if (now - ts < streamCacheTtlMs && cachedTrack.audioUrl.isNotBlank()) {
+                return track.copy(
+                    audioUrl = cachedTrack.audioUrl,
+                    youtubeId = cachedTrack.youtubeId ?: track.youtubeId,
+                    coverUrl = track.coverUrl.ifBlank { cachedTrack.coverUrl },
+                    durationSec = if (cachedTrack.durationSec > 0.0) cachedTrack.durationSec else track.durationSec,
+                    codec = cachedTrack.codec ?: track.codec,
+                    bitrateKbps = cachedTrack.bitrateKbps ?: track.bitrateKbps
+                )
+            } else {
+                streamCache.remove(cacheKey)
+            }
+        }
+
+        val resolved = resolvePlayableStreamUncached(track)
+        if (resolved != null && resolved.audioUrl.isNotBlank()) {
+            if (streamCache.size >= maxStreamCacheEntries) {
+                streamCache.keys.firstOrNull()?.let { streamCache.remove(it) }
+            }
+            streamCache[cacheKey] = now to resolved
+        }
+        return resolved
+    }
+
+    private suspend fun resolvePlayableStreamUncached(track: Track): Track? {
 
         // SoundCloud page URL -> stream completo con NewPipeExtractor
         if (track.audioUrl.contains("soundcloud.com", ignoreCase = true)) {
@@ -1365,7 +1500,7 @@ class DirectMusicRepository(
             val root = json.parseToJsonElement(body)
             val list = mutableListOf<Track>()
             collectYtmTracks(root, list)
-            list.take(30)
+            list
         }.getOrDefault(emptyList())
     }
 
@@ -1445,7 +1580,7 @@ class DirectMusicRepository(
                     ?: return@runCatching emptyList()
                 parsePipedStreamList(items)
             }.getOrNull().orEmpty()
-            if (tracks.isNotEmpty()) return tracks.take(25)
+            if (tracks.isNotEmpty()) return tracks
         }
         return emptyList()
     }
@@ -1492,6 +1627,21 @@ class DirectMusicRepository(
     // ---- Lyrics (LRCLIB + LRC Parser) ----
 
     suspend fun fetchLyricsOnline(track: Track): LyricsResult {
+        val cacheKey = "${track.artist.trim().lowercase()}|${track.title.trim().lowercase()}"
+        lyricsCache[cacheKey]?.let { cached ->
+            return cached.copy(trackId = track.id)
+        }
+        val result = fetchLyricsOnlineUncached(track)
+        if (result.source != "none") {
+            if (lyricsCache.size >= maxLyricsCacheEntries) {
+                lyricsCache.keys.firstOrNull()?.let { lyricsCache.remove(it) }
+            }
+            lyricsCache[cacheKey] = result
+        }
+        return result
+    }
+
+    private suspend fun fetchLyricsOnlineUncached(track: Track): LyricsResult {
         val rawTitle = track.title
             .replace(Regex("\\s*[\\[(](official|video|audio|lyrics|lyric|visualizer|remaster|hd|4k|en vivo|live).*?[\\])]", RegexOption.IGNORE_CASE), "")
             .trim()
@@ -2034,7 +2184,7 @@ class DirectMusicRepository(
                 DocumentsContract.Document.COLUMN_MIME_TYPE
             )
             val audioExts = setOf("mp3", "flac", "m4a", "wav", "ogg", "opus", "aac", "m4b", "wma")
-            while (stack.isNotEmpty() && result.size < 400) {
+            while (stack.isNotEmpty()) {
                 val parentId = stack.removeFirst()
                 val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentId)
                 runCatching {

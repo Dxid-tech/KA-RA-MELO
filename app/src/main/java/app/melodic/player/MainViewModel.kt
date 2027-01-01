@@ -82,8 +82,12 @@ data class MelodicUiState(
     val isSmartMixModalOpen: Boolean = false,
     val isImportModalOpen: Boolean = false,
     val contextTrack: Track? = null,
+    val contextCollection: RemoteCollection? = null,
     val editTrackTarget: Track? = null,
+    val editPlaylistTarget: Playlist? = null,
+    val shareTrackTarget: Track? = null,
     val addToPlaylistTrack: Track? = null,
+    val addToPlaylistCollection: RemoteCollection? = null,
     val activeCollection: RemoteCollection? = null,
     val currentLyrics: LyricsResult? = null,
     val isLoadingLyrics: Boolean = false,
@@ -379,10 +383,77 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update { state ->
                 state.copy(
                     playlists = state.playlists.filterNot { it.id == playlistId },
-                    activeCollection = if (state.activeCollection?.playlistId == playlistId) null else state.activeCollection
+                    activeCollection = if (state.activeCollection?.playlistId == playlistId) null else state.activeCollection,
+                    contextCollection = if (state.contextCollection?.playlistId == playlistId) null else state.contextCollection
                 )
             }
+            val isEs = _uiState.value.strings.isEs
+            showToast(if (isEs) "Playlist eliminada" else "Playlist deleted")
         }
+    }
+
+    fun renameOrEditPlaylist(playlistId: String, newName: String, newDesc: String) {
+        val cleanName = newName.trim()
+        if (cleanName.isEmpty()) return
+        val cleanDesc = newDesc.trim()
+        viewModelScope.launch {
+            val updated = _uiState.value.playlists.map { pl ->
+                if (pl.id == playlistId) {
+                    pl.copy(name = cleanName, description = cleanDesc, updatedAt = System.currentTimeMillis())
+                } else pl
+            }
+            updated.firstOrNull { it.id == playlistId }?.let { db.upsertPlaylist(it) }
+            _uiState.update { state ->
+                val nextCol = state.activeCollection?.let { col ->
+                    if (col.playlistId == playlistId) col.copy(title = cleanName, description = cleanDesc) else col
+                }
+                state.copy(playlists = updated, activeCollection = nextCol, editPlaylistTarget = null)
+            }
+            val isEs = _uiState.value.strings.isEs
+            showToast(if (isEs) "Playlist actualizada" else "Playlist updated")
+        }
+    }
+
+    fun playTrackList(tracks: List<Track>) {
+        if (tracks.isEmpty()) {
+            val isEs = _uiState.value.strings.isEs
+            showToast(if (isEs) "No hay canciones en esta colección" else "Collection is empty")
+            return
+        }
+        playTrack(tracks.first(), tracks)
+    }
+
+    fun addTracksToQueueNext(tracks: List<Track>) {
+        if (tracks.isEmpty()) return
+        tracks.asReversed().forEach { playerController.addToQueueNext(it) }
+        val isEs = _uiState.value.strings.isEs
+        showToast(if (isEs) "${tracks.size} canciones añadidas a siguiente" else "${tracks.size} tracks added to play next")
+    }
+
+    fun addTracksToQueueEnd(tracks: List<Track>) {
+        if (tracks.isEmpty()) return
+        tracks.forEach { playerController.addToQueueEnd(it) }
+        val isEs = _uiState.value.strings.isEs
+        showToast(if (isEs) "${tracks.size} canciones añadidas a la cola" else "${tracks.size} tracks added to queue")
+    }
+
+    fun startRadioForTracks(tracks: List<Track>, label: String) {
+        val seed = tracks.firstOrNull()
+        if (seed == null) {
+            val isEs = _uiState.value.strings.isEs
+            showToast(if (isEs) "No hay canciones para iniciar radio" else "No tracks to start radio")
+            return
+        }
+        val similar = provideInfiniteMixTracks(seed).filter { cand -> tracks.none { it.id == cand.id } }
+        val queue = (tracks + similar).distinctBy { it.id }
+        playTrack(seed, queue)
+        showToast("Radio: $label")
+    }
+
+    fun refreshImportedPlaylist(playlistId: String) {
+        val pl = _uiState.value.playlists.firstOrNull { it.id == playlistId } ?: return
+        val url = pl.sourceUrl?.takeIf { it.isNotBlank() } ?: return
+        importDirectUrl(url, customTitle = pl.name)
     }
 
     fun addTrackToPlaylist(playlistId: String, track: Track) {
@@ -406,6 +477,84 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 state.copy(playlists = updated, tracks = tracks)
             }
             showToast("Added to playlist")
+        }
+    }
+
+    fun addTracksToPlaylist(playlistId: String, tracks: List<Track>) {
+        if (tracks.isEmpty()) return
+        val isEs = _uiState.value.strings.isEs
+        viewModelScope.launch {
+            val existingIds = _uiState.value.tracks.mapTo(HashSet()) { it.id }
+            val newTracks = tracks.filter { it.id !in existingIds }.distinctBy { it.id }
+            if (newTracks.isNotEmpty()) {
+                db.upsertTracks(newTracks)
+            }
+            var addedCount = 0
+            var targetName = ""
+            val updated = _uiState.value.playlists.map { pl ->
+                if (pl.id == playlistId) {
+                    targetName = pl.name
+                    val currentSet = pl.trackIds.toHashSet()
+                    val toAdd = tracks.map { it.id }.distinct().filter { it !in currentSet }
+                    addedCount = toAdd.size
+                    pl.copy(
+                        trackIds = pl.trackIds + toAdd,
+                        coverUrl = pl.coverUrl.ifBlank { tracks.firstOrNull { it.coverUrl.isNotBlank() }?.coverUrl.orEmpty() },
+                        updatedAt = System.currentTimeMillis()
+                    )
+                } else pl
+            }
+            updated.firstOrNull { it.id == playlistId }?.let { db.upsertPlaylist(it) }
+            _uiState.update { state ->
+                val mergedTracks = if (newTracks.isNotEmpty()) newTracks + state.tracks else state.tracks
+                state.copy(
+                    playlists = updated,
+                    tracks = mergedTracks,
+                    addToPlaylistCollection = null
+                )
+            }
+            showToast(
+                if (addedCount == 0) {
+                    if (isEs) "Ya estaban en \"$targetName\"" else "Already in \"$targetName\""
+                } else {
+                    if (isEs) "$addedCount canciones añadidas a \"$targetName\"" else "$addedCount tracks added to \"$targetName\""
+                }
+            )
+        }
+    }
+
+    fun createPlaylistWithTracks(name: String, description: String = "", tracks: List<Track>) {
+        val clean = name.trim()
+        if (clean.isEmpty()) return
+        val isEs = _uiState.value.strings.isEs
+        val distinctTracks = tracks.distinctBy { it.id }
+        val pl = Playlist(
+            id = "pl_${UUID.randomUUID().toString().take(8)}",
+            name = clean,
+            description = description.trim(),
+            coverUrl = distinctTracks.firstOrNull { it.coverUrl.isNotBlank() }?.coverUrl.orEmpty(),
+            trackIds = distinctTracks.map { it.id }
+        )
+        viewModelScope.launch {
+            val existingIds = _uiState.value.tracks.mapTo(HashSet()) { it.id }
+            val newTracks = distinctTracks.filter { it.id !in existingIds }
+            if (newTracks.isNotEmpty()) {
+                db.upsertTracks(newTracks)
+            }
+            db.upsertPlaylist(pl)
+            _uiState.update { state ->
+                val mergedTracks = if (newTracks.isNotEmpty()) newTracks + state.tracks else state.tracks
+                state.copy(
+                    playlists = listOf(pl) + state.playlists,
+                    tracks = mergedTracks,
+                    addToPlaylistTrack = null,
+                    addToPlaylistCollection = null
+                )
+            }
+            showToast(
+                if (isEs) "Playlist \"$clean\" creada (${distinctTracks.size})"
+                else "Playlist \"$clean\" created (${distinctTracks.size})"
+            )
         }
     }
 
@@ -955,8 +1104,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setSmartMixModalOpen(open: Boolean) = _uiState.update { it.copy(isSmartMixModalOpen = open) }
     fun setImportModalOpen(open: Boolean) = _uiState.update { it.copy(isImportModalOpen = open) }
     fun setContextTrack(track: Track?) = _uiState.update { it.copy(contextTrack = track) }
+    fun setContextCollection(collection: RemoteCollection?) = _uiState.update { it.copy(contextCollection = collection) }
     fun setEditTrackTarget(track: Track?) = _uiState.update { it.copy(editTrackTarget = track) }
+    fun setEditPlaylistTarget(playlist: Playlist?) = _uiState.update { it.copy(editPlaylistTarget = playlist) }
+    fun setShareTrackTarget(track: Track?) = _uiState.update { it.copy(shareTrackTarget = track) }
     fun setAddToPlaylistTrack(track: Track?) = _uiState.update { it.copy(addToPlaylistTrack = track) }
+    fun setAddToPlaylistCollection(collection: RemoteCollection?) = _uiState.update { it.copy(addToPlaylistCollection = collection) }
 
     fun showToast(message: String) {
         _uiState.update { it.copy(toastMessage = message) }

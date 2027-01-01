@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.FilterNone
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.People
 import androidx.compose.material.icons.rounded.PersonAdd
@@ -96,6 +97,7 @@ fun LibraryScreen(
     onMoreTrack: (Track) -> Unit,
     onCreatePlaylist: (String, String) -> Unit,
     onOpenCollection: (RemoteCollection) -> Unit,
+    onMoreCollection: (RemoteCollection) -> Unit,
     onOpenSubscription: (ImportedArtist) -> Unit,
     onScanDevice: () -> Unit,
     onImportFiles: (List<android.net.Uri>) -> Unit,
@@ -532,40 +534,37 @@ fun LibraryScreen(
                     }
                 } else {
                     items(state.playlists, key = { it.id }) { pl ->
-                        val plTracks = remember(pl.trackIds, trackMap) {
-                            pl.trackIds.mapNotNull { id -> trackMap[id] }
-                        }
+                        val plTracks = pl.trackIds.mapNotNull { id -> trackMap[id] }
+                        val col = RemoteCollection(
+                            id = pl.id,
+                            title = pl.name,
+                            subtitle = if (s.isEs) "${plTracks.size} canciones" else "${plTracks.size} tracks",
+                            kind = "playlist",
+                            coverUrl = pl.coverUrl,
+                            tracks = plTracks,
+                            description = pl.description,
+                            isEditablePlaylist = true,
+                            playlistId = pl.id
+                        )
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 16.dp)
-                                .clickable {
-                                    onOpenCollection(
-                                        RemoteCollection(
-                                            id = pl.id,
-                                            title = pl.name,
-                                            subtitle = if (s.isEs) "${plTracks.size} canciones" else "${plTracks.size} tracks",
-                                            kind = "playlist",
-                                            coverUrl = pl.coverUrl,
-                                            tracks = plTracks,
-                                            description = pl.description,
-                                            isEditablePlaylist = true,
-                                            playlistId = pl.id
-                                        )
-                                    )
-                                },
-                            shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainer
+                                .clickable { onOpenCollection(col) },
+                            shape = RoundedCornerShape(20.dp),
+                            color = Color(0xFF14161B),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.06f))
                         ) {
                             Row(
-                                modifier = Modifier.padding(12.dp),
+                                modifier = Modifier.padding(start = 12.dp, top = 12.dp, bottom = 12.dp, end = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 CoverArt(
                                     coverUrl = pl.coverUrl.ifBlank { plTracks.firstOrNull()?.coverUrl.orEmpty() },
                                     contentDescription = pl.name,
-                                    modifier = Modifier.size(56.dp)
+                                    modifier = Modifier.size(56.dp),
+                                    shape = RoundedCornerShape(14.dp)
                                 )
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(pl.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -575,6 +574,13 @@ fun LibraryScreen(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
+                                IconButton(onClick = { onMoreCollection(col) }) {
+                                    Icon(
+                                        Icons.Rounded.MoreVert,
+                                        contentDescription = if (s.isEs) "Opciones" else "Options",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
                         }
                     }
@@ -582,28 +588,26 @@ fun LibraryScreen(
             }
 
             LibrarySubtab.ARTISTS -> {
-                items(artists) { (artist, artistTracks) ->
+                items(artists, key = { "artist_${it.key}" }) { (artist, artistTracks) ->
+                    val col = RemoteCollection(
+                        id = "artist_$artist",
+                        title = artist,
+                        subtitle = if (s.isEs) "${artistTracks.size} canciones" else "${artistTracks.size} tracks",
+                        kind = "artist",
+                        coverUrl = artistTracks.firstOrNull()?.coverUrl.orEmpty(),
+                        tracks = artistTracks
+                    )
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp)
-                            .clickable {
-                                onOpenCollection(
-                                    RemoteCollection(
-                                        id = "artist_$artist",
-                                        title = artist,
-                                        subtitle = if (s.isEs) "${artistTracks.size} canciones" else "${artistTracks.size} tracks",
-                                        kind = "artist",
-                                        coverUrl = artistTracks.firstOrNull()?.coverUrl.orEmpty(),
-                                        tracks = artistTracks
-                                    )
-                                )
-                            },
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainer
+                            .clickable { onOpenCollection(col) },
+                        shape = RoundedCornerShape(20.dp),
+                        color = Color(0xFF14161B),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.06f))
                     ) {
                         Row(
-                            modifier = Modifier.padding(12.dp),
+                            modifier = Modifier.padding(start = 12.dp, top = 12.dp, bottom = 12.dp, end = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
@@ -613,12 +617,19 @@ fun LibraryScreen(
                                 modifier = Modifier.size(50.dp),
                                 shape = RoundedCornerShape(25.dp)
                             )
-                            Column {
-                                Text(artist, style = MaterialTheme.typography.titleMedium)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(artist, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(
                                     if (s.isEs) "${artistTracks.size} canciones" else "${artistTracks.size} tracks",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            IconButton(onClick = { onMoreCollection(col) }) {
+                                Icon(
+                                    Icons.Rounded.MoreVert,
+                                    contentDescription = if (s.isEs) "Opciones" else "Options",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
@@ -627,42 +638,50 @@ fun LibraryScreen(
             }
 
             LibrarySubtab.ALBUMS -> {
-                items(albums) { (album, albumTracks) ->
+                items(albums, key = { "album_${it.key}" }) { (album, albumTracks) ->
+                    val col = RemoteCollection(
+                        id = "album_$album",
+                        title = album,
+                        subtitle = albumTracks.firstOrNull()?.artist.orEmpty(),
+                        kind = "album",
+                        coverUrl = albumTracks.firstOrNull()?.coverUrl.orEmpty(),
+                        tracks = albumTracks
+                    )
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp)
-                            .clickable {
-                                onOpenCollection(
-                                    RemoteCollection(
-                                        id = "album_$album",
-                                        title = album,
-                                        subtitle = albumTracks.firstOrNull()?.artist.orEmpty(),
-                                        kind = "album",
-                                        coverUrl = albumTracks.firstOrNull()?.coverUrl.orEmpty(),
-                                        tracks = albumTracks
-                                    )
-                                )
-                            },
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainer
+                            .clickable { onOpenCollection(col) },
+                        shape = RoundedCornerShape(20.dp),
+                        color = Color(0xFF14161B),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.06f))
                     ) {
                         Row(
-                            modifier = Modifier.padding(12.dp),
+                            modifier = Modifier.padding(start = 12.dp, top = 12.dp, bottom = 12.dp, end = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             CoverArt(
                                 coverUrl = albumTracks.firstOrNull()?.coverUrl.orEmpty(),
                                 contentDescription = album,
-                                modifier = Modifier.size(52.dp)
+                                modifier = Modifier.size(52.dp),
+                                shape = RoundedCornerShape(14.dp)
                             )
-                            Column {
-                                Text(album, style = MaterialTheme.typography.titleMedium)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(album, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(
                                     "${albumTracks.firstOrNull()?.artist.orEmpty()} · ${albumTracks.size}",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            IconButton(onClick = { onMoreCollection(col) }) {
+                                Icon(
+                                    Icons.Rounded.MoreVert,
+                                    contentDescription = if (s.isEs) "Opciones" else "Options",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
@@ -671,74 +690,85 @@ fun LibraryScreen(
             }
 
             LibrarySubtab.GENRES -> {
-                items(genres) { (genre, genreTracks) ->
+                items(genres, key = { "genre_${it.key}" }) { (genre, genreTracks) ->
+                    val col = RemoteCollection(
+                        id = "genre_$genre",
+                        title = genre,
+                        subtitle = if (s.isEs) "${genreTracks.size} canciones" else "${genreTracks.size} tracks",
+                        kind = "genre",
+                        coverUrl = genreTracks.firstOrNull()?.coverUrl.orEmpty(),
+                        tracks = genreTracks
+                    )
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp)
-                            .clickable {
-                                onOpenCollection(
-                                    RemoteCollection(
-                                        id = "genre_$genre",
-                                        title = genre,
-                                        subtitle = if (s.isEs) "${genreTracks.size} canciones" else "${genreTracks.size} tracks",
-                                        kind = "genre",
-                                        coverUrl = genreTracks.firstOrNull()?.coverUrl.orEmpty(),
-                                        tracks = genreTracks
-                                    )
-                                )
-                            },
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainer
+                            .clickable { onOpenCollection(col) },
+                        shape = RoundedCornerShape(20.dp),
+                        color = Color(0xFF14161B),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.06f))
                     ) {
                         Row(
-                            modifier = Modifier.padding(14.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 12.dp, end = 4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(genre, style = MaterialTheme.typography.titleMedium)
-                            Text(
-                                if (s.isEs) "${genreTracks.size} canciones" else "${genreTracks.size} tracks",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = colors.accent
-                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(genre, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(
+                                    if (s.isEs) "${genreTracks.size} canciones" else "${genreTracks.size} tracks",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = colors.accent
+                                )
+                            }
+                            IconButton(onClick = { onMoreCollection(col) }) {
+                                Icon(
+                                    Icons.Rounded.MoreVert,
+                                    contentDescription = if (s.isEs) "Opciones" else "Options",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                     }
                 }
             }
 
             LibrarySubtab.FOLDERS -> {
-                items(folderGroups) { (folder, folderTracks) ->
+                items(folderGroups, key = { "folder_${it.key}" }) { (folder, folderTracks) ->
+                    val col = RemoteCollection(
+                        id = "folder_$folder",
+                        title = folder.substringAfterLast("/"),
+                        subtitle = folder,
+                        kind = "folder",
+                        coverUrl = folderTracks.firstOrNull()?.coverUrl.orEmpty(),
+                        tracks = folderTracks
+                    )
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp)
-                            .clickable {
-                                onOpenCollection(
-                                    RemoteCollection(
-                                        id = "folder_$folder",
-                                        title = folder.substringAfterLast("/"),
-                                        subtitle = folder,
-                                        kind = "folder",
-                                        coverUrl = folderTracks.firstOrNull()?.coverUrl.orEmpty(),
-                                        tracks = folderTracks
-                                    )
-                                )
-                            },
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainer
+                            .clickable { onOpenCollection(col) },
+                        shape = RoundedCornerShape(20.dp),
+                        color = Color(0xFF14161B),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.06f))
                     ) {
                         Row(
-                            modifier = Modifier.padding(14.dp),
+                            modifier = Modifier.padding(start = 14.dp, top = 12.dp, bottom = 12.dp, end = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Icon(Icons.Rounded.Folder, null, tint = colors.accent)
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(folder.substringAfterLast("/"), style = MaterialTheme.typography.titleMedium)
+                                Text(folder.substringAfterLast("/"), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(folder, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             Text("${folderTracks.size}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            IconButton(onClick = { onMoreCollection(col) }) {
+                                Icon(
+                                    Icons.Rounded.MoreVert,
+                                    contentDescription = if (s.isEs) "Opciones" else "Options",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                     }
                 }
@@ -774,8 +804,9 @@ fun LibraryScreen(
                                 .fillMaxWidth()
                                 .padding(horizontal = 16.dp)
                                 .clickable { onOpenSubscription(sub) },
-                            shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainer
+                            shape = RoundedCornerShape(20.dp),
+                            color = Color(0xFF14161B),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.06f))
                         ) {
                             Row(
                                 modifier = Modifier.padding(12.dp),

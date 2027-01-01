@@ -19,8 +19,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -54,6 +55,8 @@ fun CollectionDetailScreen(
     onShufflePlay: (List<Track>) -> Unit,
     onToggleLike: (String) -> Unit,
     onMoreTrack: (Track) -> Unit,
+    onMoreCollection: (RemoteCollection) -> Unit,
+    onAddAllToPlaylist: (RemoteCollection) -> Unit,
     onDeletePlaylist: (String) -> Unit
 ) {
     val colors = LocalMelodicColors.current
@@ -88,9 +91,22 @@ fun CollectionDetailScreen(
                         IconButton(onClick = onBack) {
                             Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
                         }
-                        if (collection.isEditablePlaylist && collection.playlistId != null) {
-                            IconButton(onClick = { onDeletePlaylist(collection.playlistId) }) {
-                                Icon(Icons.Rounded.Delete, contentDescription = s.delete, tint = MaterialTheme.colorScheme.error)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (collection.tracks.isNotEmpty()) {
+                                IconButton(onClick = { onAddAllToPlaylist(collection) }) {
+                                    Icon(
+                                        Icons.Rounded.PlaylistAdd,
+                                        contentDescription = if (s.isEs) "Añadir todo a playlist" else "Add all to playlist",
+                                        tint = colors.accent
+                                    )
+                                }
+                            }
+                            IconButton(onClick = { onMoreCollection(collection) }) {
+                                Icon(
+                                    Icons.Rounded.MoreVert,
+                                    contentDescription = if (s.isEs) "Opciones" else "Options",
+                                    tint = MaterialTheme.colorScheme.onBackground
+                                )
                             }
                         }
                     }

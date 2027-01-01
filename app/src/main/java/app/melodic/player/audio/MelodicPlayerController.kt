@@ -472,34 +472,52 @@ class MelodicPlayerController(
     private fun startProgressTicker() {
         if (progressJob?.isActive == true) return
         var phase = 0f
+        var lastPosMs = -1L
+        var lastDurMs = -1L
+        var lastPlaying = false
         progressJob = scope.launch {
             while (true) {
                 val player = exoPlayer
                 val playing = player?.isPlaying == true
-                phase += if (playing) 0.28f else 0.05f
-                val levels = List(24) { i ->
-                    if (playing) {
+                if (playing) {
+                    phase += 0.34f
+                    val levels = List(24) { i ->
                         val base = 0.28f + 0.42f * abs(sin(phase + i * 0.45f)).toFloat()
                         val jitter = (Random.nextFloat() - 0.5f) * 0.22f
                         (base + jitter).coerceIn(0.10f, 1.0f)
-                    } else {
-                        (0.06f + 0.04f * abs(sin(phase + i * 0.35f)).toFloat()).coerceIn(0.05f, 0.14f)
                     }
-                }
-                if (player != null) {
-                    val dur = if (player.duration > 0) player.duration else _snapshot.value.durationMs
+                    val pos = player?.currentPosition?.coerceAtLeast(0L) ?: _snapshot.value.positionMs
+                    val dur = if (player != null && player.duration > 0) player.duration else _snapshot.value.durationMs
+                    lastPosMs = pos
+                    lastDurMs = dur
+                    lastPlaying = true
                     _snapshot.update {
                         it.copy(
-                            positionMs = player.currentPosition.coerceAtLeast(0L),
+                            positionMs = pos,
                             durationMs = dur,
-                            isPlaying = playing,
+                            isPlaying = true,
                             visualizerLevels = levels
                         )
                     }
+                    delay(350L)
                 } else {
-                    _snapshot.update { it.copy(visualizerLevels = levels) }
+                    val pos = player?.currentPosition?.coerceAtLeast(0L) ?: _snapshot.value.positionMs
+                    val dur = if (player != null && player.duration > 0) player.duration else _snapshot.value.durationMs
+                    if (lastPlaying || pos != lastPosMs || dur != lastDurMs) {
+                        lastPosMs = pos
+                        lastDurMs = dur
+                        lastPlaying = false
+                        _snapshot.update {
+                            it.copy(
+                                positionMs = pos,
+                                durationMs = dur,
+                                isPlaying = false,
+                                visualizerLevels = List(24) { 0.08f }
+                            )
+                        }
+                    }
+                    delay(1000L)
                 }
-                delay(if (playing) 140L else 400L)
             }
         }
     }
