@@ -1,6 +1,6 @@
 -keepattributes *Annotation*
 -keep class kotlinx.serialization.** { *; }
--keep class com.app.melodic.player.model.** { *; }
+-keep class app.melodic.player.model.** { *; }
 -keep class org.mozilla.javascript.** { *; }
 -keep class org.mozilla.classfile.ClassFileWriter
 -dontwarn org.mozilla.javascript.tools.**
