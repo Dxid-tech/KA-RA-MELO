@@ -5,11 +5,11 @@ plugins {
 }
 
 android {
-    namespace = "app.melodic.player"
+    namespace = "com.app.melodic.player"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.aistudio.melodic.kxrqzm"
+        applicationId = "com.app.melodic.player"
         minSdk = 24
         targetSdk = 36
         versionCode = 14

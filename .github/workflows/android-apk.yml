@@ -25,18 +25,18 @@ jobs:
               echo "Moved $1 -> $2"
             fi
           }
-          move_if_exists "Models.kt" "app/src/main/java/app/melodic/player/model/Models.kt"
-          move_if_exists "I18nStrings.kt" "app/src/main/java/app/melodic/player/data/I18nStrings.kt"
-          move_if_exists "DirectMusicRepository.kt" "app/src/main/java/app/melodic/player/data/DirectMusicRepository.kt"
-          move_if_exists "MelodicPlayerController.kt" "app/src/main/java/app/melodic/player/audio/MelodicPlayerController.kt"
-          move_if_exists "MainViewModel.kt" "app/src/main/java/app/melodic/player/MainViewModel.kt"
-          move_if_exists "MainActivity.kt" "app/src/main/java/app/melodic/player/MainActivity.kt"
-          move_if_exists "SettingsScreen.kt" "app/src/main/java/app/melodic/player/ui/screens/SettingsScreen.kt"
-          move_if_exists "FullPlayerSheet.kt" "app/src/main/java/app/melodic/player/ui/screens/FullPlayerSheet.kt"
-          move_if_exists "CollectionDetailScreen.kt" "app/src/main/java/app/melodic/player/ui/screens/CollectionDetailScreen.kt"
-          move_if_exists "LibraryScreen.kt" "app/src/main/java/app/melodic/player/ui/screens/LibraryScreen.kt"
-          move_if_exists "SearchScreen.kt" "app/src/main/java/app/melodic/player/ui/screens/SearchScreen.kt"
-          move_if_exists "PlayerModals.kt" "app/src/main/java/app/melodic/player/ui/screens/PlayerModals.kt"
+          move_if_exists "Models.kt" "app/src/main/java/com/app/melodic/player/model/Models.kt"
+          move_if_exists "I18nStrings.kt" "app/src/main/java/com/app/melodic/player/data/I18nStrings.kt"
+          move_if_exists "DirectMusicRepository.kt" "app/src/main/java/com/app/melodic/player/data/DirectMusicRepository.kt"
+          move_if_exists "MelodicPlayerController.kt" "app/src/main/java/com/app/melodic/player/audio/MelodicPlayerController.kt"
+          move_if_exists "MainViewModel.kt" "app/src/main/java/com/app/melodic/player/MainViewModel.kt"
+          move_if_exists "MainActivity.kt" "app/src/main/java/com/app/melodic/player/MainActivity.kt"
+          move_if_exists "SettingsScreen.kt" "app/src/main/java/com/app/melodic/player/ui/screens/SettingsScreen.kt"
+          move_if_exists "FullPlayerSheet.kt" "app/src/main/java/com/app/melodic/player/ui/screens/FullPlayerSheet.kt"
+          move_if_exists "CollectionDetailScreen.kt" "app/src/main/java/com/app/melodic/player/ui/screens/CollectionDetailScreen.kt"
+          move_if_exists "LibraryScreen.kt" "app/src/main/java/com/app/melodic/player/ui/screens/LibraryScreen.kt"
+          move_if_exists "SearchScreen.kt" "app/src/main/java/com/app/melodic/player/ui/screens/SearchScreen.kt"
+          move_if_exists "PlayerModals.kt" "app/src/main/java/com/app/melodic/player/ui/screens/PlayerModals.kt"
 
       - name: Commit organized files to repo
         continue-on-error: true
