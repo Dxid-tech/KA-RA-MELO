@@ -82,6 +82,7 @@ data class MelodicUiState(
     val isSmartMixModalOpen: Boolean = false,
     val isImportModalOpen: Boolean = false,
     val contextTrack: Track? = null,
+    val detailsTrack: Track? = null,
     val contextCollection: RemoteCollection? = null,
     val editTrackTarget: Track? = null,
     val editPlaylistTarget: Playlist? = null,
@@ -1104,12 +1105,158 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setSmartMixModalOpen(open: Boolean) = _uiState.update { it.copy(isSmartMixModalOpen = open) }
     fun setImportModalOpen(open: Boolean) = _uiState.update { it.copy(isImportModalOpen = open) }
     fun setContextTrack(track: Track?) = _uiState.update { it.copy(contextTrack = track) }
+    fun setDetailsTrack(track: Track?) = _uiState.update { it.copy(detailsTrack = track) }
     fun setContextCollection(collection: RemoteCollection?) = _uiState.update { it.copy(contextCollection = collection) }
     fun setEditTrackTarget(track: Track?) = _uiState.update { it.copy(editTrackTarget = track) }
     fun setEditPlaylistTarget(playlist: Playlist?) = _uiState.update { it.copy(editPlaylistTarget = playlist) }
     fun setShareTrackTarget(track: Track?) = _uiState.update { it.copy(shareTrackTarget = track) }
     fun setAddToPlaylistTrack(track: Track?) = _uiState.update { it.copy(addToPlaylistTrack = track) }
     fun setAddToPlaylistCollection(collection: RemoteCollection?) = _uiState.update { it.copy(addToPlaylistCollection = collection) }
+
+    fun navigateToSubscriptions() {
+        _uiState.update {
+            it.copy(
+                activeCollection = null,
+                activeTab = NavTab.LIBRARY,
+                librarySubtab = LibrarySubtab.SUBSCRIPTIONS
+            )
+        }
+    }
+
+    fun openArtistCollection(artistName: String, fallbackTrack: Track? = null) {
+        val clean = artistName.trim()
+        if (clean.isEmpty()) return
+        val matched = _uiState.value.tracks.filter {
+            it.artist.equals(clean, ignoreCase = true) ||
+                it.artist.contains(clean, ignoreCase = true)
+        }.ifEmpty { listOfNotNull(fallbackTrack) }
+        val isEs = _uiState.value.strings.isEs
+        openCollection(
+            RemoteCollection(
+                id = "artist_${clean.lowercase()}",
+                title = clean,
+                subtitle = if (isEs) "${matched.size} canciones" else "${matched.size} tracks",
+                kind = "artist",
+                coverUrl = matched.firstOrNull { it.coverUrl.isNotBlank() }?.coverUrl.orEmpty(),
+                tracks = matched
+            )
+        )
+    }
+
+    fun openAlbumCollection(albumName: String, artistHint: String = "", fallbackTrack: Track? = null) {
+        val clean = albumName.trim()
+        if (clean.isEmpty()) {
+            if (artistHint.isNotBlank()) openArtistCollection(artistHint, fallbackTrack)
+            return
+        }
+        val matched = _uiState.value.tracks.filter {
+            it.album.equals(clean, ignoreCase = true)
+        }.ifEmpty { listOfNotNull(fallbackTrack) }
+        val isEs = _uiState.value.strings.isEs
+        openCollection(
+            RemoteCollection(
+                id = "album_${clean.lowercase()}",
+                title = clean,
+                subtitle = listOfNotNull(
+                    artistHint.takeIf { it.isNotBlank() },
+                    if (isEs) "${matched.size} canciones" else "${matched.size} tracks"
+                ).joinToString(" · "),
+                kind = "album",
+                coverUrl = matched.firstOrNull { it.coverUrl.isNotBlank() }?.coverUrl.orEmpty(),
+                tracks = matched
+            )
+        )
+    }
+
+    fun toggleFollowArtist(artistName: String, avatarUrl: String = "") {
+        val clean = artistName.trim()
+        if (clean.isEmpty()) return
+        val isEs = _uiState.value.strings.isEs
+        val existing = _uiState.value.subscriptions.firstOrNull {
+            it.name.equals(clean, ignoreCase = true) || it.id == "sub_artist_${clean.lowercase()}"
+        }
+        viewModelScope.launch {
+            if (existing != null) {
+                db.deleteSubscription(existing.id)
+                _uiState.update { it.copy(subscriptions = it.subscriptions.filterNot { sub -> sub.id == existing.id }) }
+                showToast(if (isEs) "Dejaste de seguir a $clean" else "Unfollowed $clean")
+            } else {
+                val created = ImportedArtist(
+                    id = "sub_artist_${clean.lowercase().replace(Regex("[^a-z0-9]+"), "_")}",
+                    name = clean,
+                    handle = "@${clean.lowercase().replace(Regex("[^a-z0-9]+"), "")}",
+                    avatarUrl = avatarUrl,
+                    platform = "youtube",
+                    sourceUrl = ""
+                )
+                db.upsertSubscription(created)
+                _uiState.update { it.copy(subscriptions = listOf(created) + it.subscriptions) }
+                showToast(if (isEs) "Siguiendo a $clean" else "Following $clean")
+            }
+        }
+    }
+
+    fun markTrackAsPlayed(track: Track) {
+        val isEs = _uiState.value.strings.isEs
+        val updated = track.copy(
+            playCount = track.playCount + 1,
+            lastPlayedAt = System.currentTimeMillis()
+        )
+        viewModelScope.launch {
+            db.upsertTrack(updated)
+            _uiState.update { state ->
+                state.copy(
+                    tracks = state.tracks.map { if (it.id == updated.id) updated else it },
+                    recentHistoryIds = (listOf(updated.id) + state.recentHistoryIds.filterNot { it == updated.id }).take(60)
+                )
+            }
+            showToast(if (isEs) "Marcada como reproducida" else "Marked as played")
+        }
+    }
+
+    fun cyclePlaybackSpeed() {
+        val cur = _uiState.value.settings.playbackSpeed
+        val speeds = listOf(0.85f, 1.0f, 1.15f, 1.25f)
+        val idx = speeds.indexOfFirst { kotlin.math.abs(it - cur) < 0.04f }
+        val next = speeds[(idx + 1) % speeds.size]
+        updateSettings { it.copy(playbackSpeed = next) }
+        val isEs = _uiState.value.strings.isEs
+        val label = when {
+            next < 0.95f -> "Slowed ${next}x"
+            next > 1.05f -> "Nightcore ${next}x"
+            else -> if (isEs) "Normal 1.0x" else "Normal 1.0x"
+        }
+        showToast(label)
+    }
+
+    fun toggleInfiniteQueue() {
+        val next = !_uiState.value.settings.infiniteQueue
+        updateSettings { it.copy(infiniteQueue = next) }
+        val isEs = _uiState.value.strings.isEs
+        showToast(
+            if (next) (if (isEs) "Cola infinita activada" else "Infinite queue enabled")
+            else (if (isEs) "Cola infinita desactivada" else "Infinite queue disabled")
+        )
+    }
+
+    fun addMoreSimilarToQueue(track: Track) {
+        val isEs = _uiState.value.strings.isEs
+        val similar = provideInfiniteMixTracks(track).take(10)
+        if (similar.isEmpty()) {
+            showToast(if (isEs) "No hay pistas similares todavía" else "No similar tracks yet")
+            return
+        }
+        similar.forEach { playerController.addToQueueEnd(it) }
+        showToast(if (isEs) "+${similar.size} canciones similares en cola" else "+${similar.size} similar tracks queued")
+    }
+
+    fun fetchLyricsAndOpenPlayer(track: Track) {
+        val isEs = _uiState.value.strings.isEs
+        playTrack(track)
+        loadLyricsForTrack(track, forceOnline = true)
+        _uiState.update { it.copy(isFullPlayerOpen = true) }
+        showToast(if (isEs) "Lyrico sincronizando letra y carátula…" else "Lyrico syncing lyrics & cover…")
+    }
 
     fun showToast(message: String) {
         _uiState.update { it.copy(toastMessage = message) }

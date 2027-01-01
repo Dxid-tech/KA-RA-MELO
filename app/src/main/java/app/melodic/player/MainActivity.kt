@@ -87,6 +87,7 @@ import app.melodic.player.ui.screens.SliderStyleSheet
 import app.melodic.player.ui.screens.SmartMixDialog
 import app.melodic.player.ui.screens.StreamingScreen
 import app.melodic.player.ui.screens.TrackContextSheet
+import app.melodic.player.ui.screens.TrackDetailsSheet
 import app.melodic.player.ui.theme.LocalMelodicColors
 import app.melodic.player.ui.theme.MelodicTheme
 import app.melodic.player.ui.theme.ObsidianBg
@@ -278,6 +279,9 @@ private fun MelodicRoot(
                             onBack = { viewModel.closeCollection() },
                             onPlayTrack = { t, q -> viewModel.playTrack(t, q) },
                             onShufflePlay = { list -> viewModel.shufflePlay(list) },
+                            onStartRadio = { list, label -> viewModel.startRadioForTracks(list, label) },
+                            onToggleFollowArtist = { name, avatar -> viewModel.toggleFollowArtist(name, avatar) },
+                            onOpenCollection = { col -> viewModel.openCollection(col) },
                             onToggleLike = { viewModel.toggleLike(it) },
                             onMoreTrack = { viewModel.setContextTrack(it) },
                             onMoreCollection = { viewModel.setContextCollection(it) },
@@ -350,6 +354,8 @@ private fun MelodicRoot(
                                 onUpdateSettings = { viewModel.updateSettings(it) },
                                 onOpenEq = { viewModel.setEqOpen(true) },
                                 onOpenSliderStyle = { viewModel.setSliderStyleModalOpen(true) },
+                                onOpenSubscriptions = { viewModel.navigateToSubscriptions() },
+                                onOpenStreaming = { viewModel.selectTab(NavTab.STREAMING) },
                                 onExportBackup = { viewModel.exportBackupJsonFile() },
                                 onImportBackupJson = { viewModel.importBackupJson(it) },
                                 onClearCache = { viewModel.clearCache() },
@@ -525,8 +531,39 @@ private fun MelodicRoot(
                 onAddToQueue = { viewModel.addToQueueEnd(track) },
                 onAddToPlaylist = { viewModel.setAddToPlaylistTrack(track) },
                 onStartRadio = { viewModel.startRadioForTrack(track) },
+                onOpenAlbum = { viewModel.openAlbumCollection(track.album, track.artist, track) },
+                onOpenArtist = { viewModel.openArtistCollection(track.artist, track) },
+                onOpenDetailsSheet = { viewModel.setDetailsTrack(track) },
+                onMarkPlayed = { viewModel.markTrackAsPlayed(track) },
+                onSyncLyrico = { viewModel.fetchLyricsAndOpenPlayer(track) },
+                onAdjustLyricsOffset = { viewModel.adjustLyricsOffset(it) },
+                onOpenSleepTimer = { viewModel.setSleepTimerOpen(true) },
+                onOpenEq = { viewModel.setEqOpen(true) },
+                onCycleSpeed = { viewModel.cyclePlaybackSpeed() },
+                onClearCache = { viewModel.clearCache() },
                 onEdit = { viewModel.setEditTrackTarget(track) },
                 onShare = { viewModel.setShareTrackTarget(track) },
+                onDelete = { viewModel.deleteTrack(track.id) }
+            )
+        }
+
+        state.detailsTrack?.let { track ->
+            TrackDetailsSheet(
+                track = track,
+                state = state,
+                onDismiss = { viewModel.setDetailsTrack(null) },
+                onStartRadio = { viewModel.startRadioForTrack(track) },
+                onAddMoreSimilar = { viewModel.addMoreSimilarToQueue(track) },
+                onToggleInfiniteQueue = { viewModel.toggleInfiniteQueue() },
+                onToggleLike = { viewModel.toggleLike(track.id) },
+                onAddToPlaylist = { viewModel.setAddToPlaylistTrack(track) },
+                onOpenQueue = { viewModel.setQueueOpen(true) },
+                onSyncLyrico = { viewModel.fetchLyricsAndOpenPlayer(track) },
+                onOpenEq = { viewModel.setEqOpen(true) },
+                onOpenSleepTimer = { viewModel.setSleepTimerOpen(true) },
+                onEdit = { viewModel.setEditTrackTarget(track) },
+                onShare = { viewModel.setShareTrackTarget(track) },
+                onOpenArtist = { viewModel.openArtistCollection(track.artist, track) },
                 onDelete = { viewModel.deleteTrack(track.id) }
             )
         }

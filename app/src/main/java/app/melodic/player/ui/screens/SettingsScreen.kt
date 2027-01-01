@@ -27,15 +27,20 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.BarChart
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Dns
+import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Lyrics
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayCircle
+import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Tune
@@ -89,6 +94,8 @@ fun SettingsScreen(
     onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit,
     onOpenEq: () -> Unit,
     onOpenSliderStyle: () -> Unit,
+    onOpenSubscriptions: () -> Unit = {},
+    onOpenStreaming: () -> Unit = {},
     onExportBackup: () -> File,
     onImportBackupJson: (String) -> Unit,
     onClearCache: () -> Unit,
@@ -150,6 +157,66 @@ fun SettingsScreen(
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
             )
+        }
+
+        // Melodic v2 Hub Overview Cards
+        if (query.isBlank()) {
+            item {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    SettingsHubRow(
+                        icon = Icons.Rounded.Person,
+                        title = settings.profile.name,
+                        subtitle = settings.profile.handle,
+                        accent = colors.accent,
+                        onClick = { showProfileDialog = true }
+                    )
+                    SettingsHubRow(
+                        icon = Icons.Rounded.Radio,
+                        title = if (s.isEs) "Audio y ecualizador" else "Audio & Equalizer",
+                        subtitle = "EQ ${settings.audio.eqBandCount} bandas · ${settings.playbackSpeed}x",
+                        accent = colors.accent,
+                        onClick = onOpenEq
+                    )
+                    SettingsHubRow(
+                        icon = Icons.Rounded.Bookmark,
+                        title = if (s.isEs) "Marcador rápido y suscripciones" else "Quick dial & subscriptions",
+                        subtitle = if (s.isEs) "${state.subscriptions.size} suscripciones" else "${state.subscriptions.size} subscriptions",
+                        accent = colors.accent,
+                        onClick = onOpenSubscriptions
+                    )
+                    SettingsHubRow(
+                        icon = Icons.Rounded.MusicNote,
+                        title = "YouTube Music",
+                        subtitle = if (settings.youtubeEnabled) (if (s.isEs) "Activo · Sin límites" else "Active · Unlimited") else (if (s.isEs) "Desactivado" else "Disabled"),
+                        accent = colors.accent,
+                        onClick = onOpenStreaming
+                    )
+                    SettingsHubRow(
+                        icon = Icons.Rounded.MusicNote,
+                        title = "SoundCloud",
+                        subtitle = if (s.isEs) "Respaldo activo" else "Fallback active",
+                        accent = colors.accent,
+                        onClick = onOpenStreaming
+                    )
+                    SettingsHubRow(
+                        icon = Icons.Rounded.Dns,
+                        title = if (s.isEs) "Plugins y servidores" else "Plugins & servers",
+                        subtitle = if (s.isEs) "${state.plugins.size} conectados" else "${state.plugins.size} connected",
+                        accent = colors.accent,
+                        onClick = onOpenStreaming
+                    )
+                    SettingsHubRow(
+                        icon = Icons.Rounded.FavoriteBorder,
+                        title = if (s.isEs) "Gusto" else "Taste",
+                        subtitle = settings.tasteGenres.take(3).joinToString(" · "),
+                        accent = colors.accent,
+                        onClick = { showProfileDialog = true }
+                    )
+                }
+            }
         }
 
         // Local Profile Card
@@ -663,5 +730,47 @@ private fun StatPill(label: String, value: String) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Text(value, style = MaterialTheme.typography.titleLarge, color = colors.accent)
         Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun SettingsHubRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    subtitle: String,
+    accent: Color,
+    onClick: () -> Unit
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(20.dp),
+        color = Color(0xFF14161B),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.06f))
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFF22252D)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(21.dp))
+            }
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(title, style = MaterialTheme.typography.titleMedium, color = Color.White, maxLines = 1)
+                if (subtitle.isNotBlank()) {
+                    Text(subtitle, style = MaterialTheme.typography.bodySmall, color = accent, maxLines = 1)
+                }
+            }
+            Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = Color(0xFF8B909C))
+        }
     }
 }
