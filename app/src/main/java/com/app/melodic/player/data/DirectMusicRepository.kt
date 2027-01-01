@@ -1130,11 +1130,14 @@ class DirectMusicRepository(
         }.getOrDefault(emptyList())
     }
 
-    private suspend fun searchMetroFuse(query: String): List<Track> {
-        val base = metrofuseEndpoint
+    private suspend fun searchMetroFuse(
+        query: String,
+        base: String = metrofuseEndpoint,
+        headers: Map<String, String> = emptyMap()
+    ): List<Track> {
         if (base.isBlank()) return emptyList()
-        val body = httpGet("$base/search?q=${enc(query)}")
-            ?: httpGet("$base/api/search?q=${enc(query)}")
+        val body = httpGet("$base/search?q=${enc(query)}", headers)
+            ?: httpGet("$base/api/search?q=${enc(query)}", headers)
             ?: return emptyList()
         return runCatching {
             val root = json.parseToJsonElement(body)
@@ -1770,6 +1773,8 @@ class DirectMusicRepository(
             StreamingPluginId.PLEX.id -> syncPlex(plugin)
             StreamingPluginId.FUNKWHALE.id -> syncFunkwhale(plugin)
             StreamingPluginId.CUSTOM_M3U.id -> syncM3uUrl(plugin.serverUrl, plugin.id, plugin.name)
+            StreamingPluginId.YOUTUBE_MUSIC.id -> syncYouTubeMusic(plugin)
+            StreamingPluginId.METROFUSE.id -> syncMetroFuse(plugin)
             else -> emptyList()
         }
     }
@@ -1886,6 +1891,60 @@ class DirectMusicRepository(
                 )
             }
         }.getOrDefault(emptyList())
+    }
+
+    private fun ytmAuthHeaders(cookie: String): Map<String, String> {
+        val sapisid = Regex("(?:^|;\\s*)(?:__Secure-3PAPISID|SAPISID)=([^;]+)").find(cookie)?.groupValues?.get(1)
+            ?: return mapOf("Cookie" to cookie)
+        val ts = System.currentTimeMillis() / 1000
+        val origin = "https://music.youtube.com"
+        val hash = java.security.MessageDigest.getInstance("SHA-1")
+            .digest("$ts $sapisid $origin".toByteArray())
+            .joinToString("") { "%02x".format(it) }
+        return mapOf(
+            "Cookie" to cookie,
+            "Authorization" to "SAPISIDHASH ${ts}_$hash",
+            "Origin" to origin,
+            "X-Origin" to origin,
+            "X-Goog-AuthUser" to "0"
+        )
+    }
+
+    private suspend fun ytmBrowse(browseId: String, headers: Map<String, String>): List<Track> {
+        val payload = buildJsonObject {
+            put("browseId", browseId)
+            putJsonObject("context") {
+                putJsonObject("client") {
+                    put("clientName", "WEB_REMIX")
+                    put("clientVersion", "1.20250101.01.00")
+                }
+            }
+        }.toString()
+        val body = httpPostJson("https://music.youtube.com/youtubei/v1/browse?prettyPrint=false", payload, headers)
+            ?: return emptyList()
+        return runCatching {
+            val list = mutableListOf<Track>()
+            collectYtmTracks(json.parseToJsonElement(body), list)
+            list.distinctBy { it.id }
+        }.getOrDefault(emptyList())
+    }
+
+    private suspend fun syncYouTubeMusic(plugin: StreamingPluginEntry): List<Track> {
+        val cookie = plugin.passwordOrToken.trim()
+        val tracks = if (cookie.isNotBlank()) {
+            val headers = ytmAuthHeaders(cookie)
+            ytmBrowse("VLLM", headers) + ytmBrowse("FEmusic_history", headers)
+        } else {
+            searchYouTubeMusicInnerTube("top hits")
+        }
+        return tracks.distinctBy { it.id }.map { it.copy(pluginId = plugin.id) }
+    }
+
+    private suspend fun syncMetroFuse(plugin: StreamingPluginEntry): List<Track> {
+        val base = plugin.serverUrl.trim().trimEnd('/').ifBlank { metrofuseEndpoint }
+        val token = plugin.passwordOrToken.trim()
+        val headers = if (token.isBlank()) emptyMap() else mapOf("Authorization" to "Bearer $token")
+        return searchMetroFuse("top", base, headers).map { it.copy(pluginId = plugin.id) }
     }
 
     private suspend fun syncMonochrome(plugin: StreamingPluginEntry): List<Track> {

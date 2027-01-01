@@ -348,6 +348,25 @@ object CatalogData {
 
     val STREAMING_CATALOG: List<StreamingCatalogDef> = listOf(
         StreamingCatalogDef(
+            id = StreamingPluginId.YOUTUBE_MUSIC.id,
+            name = "YouTube Music",
+            category = "Cloud",
+            descEn = "Sync your liked songs and history. Username: your email (label). Token: paste your music.youtube.com cookie. Leave empty for public charts.",
+            descEs = "Sincroniza tus me gusta e historial. Usuario: tu correo (etiqueta). Token: pega la cookie de music.youtube.com. Vacío para listas públicas.",
+            defaultUrl = "https://music.youtube.com",
+            requiresAuth = true,
+            accentHex = "#FF0033"
+        ),
+        StreamingCatalogDef(
+            id = StreamingPluginId.METROFUSE.id,
+            name = "MetroFuse",
+            category = "Cloud",
+            descEn = "Connect your MetroFuse endpoint. Username: email (optional). Token: API token (optional).",
+            descEs = "Conecta tu servidor MetroFuse. Usuario: correo (opcional). Token: token API (opcional).",
+            requiresAuth = true,
+            accentHex = "#8B5CF6"
+        ),
+        StreamingCatalogDef(
             id = StreamingPluginId.RADIO_BROWSER.id,
             name = "Radio Browser",
             category = "Radio",

@@ -159,7 +159,9 @@ enum class StreamingPluginId(val id: String) {
     AMPACHE("ampache"),
     RADIO_BROWSER("radio_browser"),
     INTERNET_ARCHIVE("internet_archive"),
-    CUSTOM_M3U("custom_m3u")
+    CUSTOM_M3U("custom_m3u"),
+    YOUTUBE_MUSIC("youtube_music"),
+    METROFUSE("metrofuse")
 }
 
 @Serializable
