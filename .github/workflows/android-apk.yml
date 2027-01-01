@@ -36,6 +36,7 @@ jobs:
           move_if_exists "CollectionDetailScreen.kt" "app/src/main/java/app/melodic/player/ui/screens/CollectionDetailScreen.kt"
           move_if_exists "LibraryScreen.kt" "app/src/main/java/app/melodic/player/ui/screens/LibraryScreen.kt"
           move_if_exists "SearchScreen.kt" "app/src/main/java/app/melodic/player/ui/screens/SearchScreen.kt"
+          move_if_exists "PlayerModals.kt" "app/src/main/java/app/melodic/player/ui/screens/PlayerModals.kt"
 
       - name: Commit organized files to repo
         continue-on-error: true
