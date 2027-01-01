@@ -218,7 +218,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun mergeCatalogAndSaved(saved: List<Track>): List<Track> {
         val map = linkedMapOf<String, Track>()
-        saved.forEach { map[it.id] = it }
+        val disabled = _uiState.value.plugins.filter { !it.enabled }.map { it.id }.toSet()
+        saved.forEach { if (it.pluginId !in disabled) map[it.id] = it }
         CatalogData.BUNDLED_TRACKS.forEach { bundled ->
             if (!map.containsKey(bundled.id)) map[bundled.id] = bundled
         }
@@ -947,7 +948,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setPluginEnabled(entry: StreamingPluginEntry, enabled: Boolean) {
+        viewModelScope.launch {
+            db.upsertPlugin(entry.copy(enabled = enabled))
+            _uiState.update { it.copy(plugins = db.getAllPlugins()) }
+            _uiState.update { it.copy(tracks = mergeCatalogAndSaved(db.getAllTracks())) }
+            if (enabled) syncPlugin(entry.copy(enabled = true))
+        }
+    }
+
     fun syncPlugin(entry: StreamingPluginEntry) {
+        if (!entry.enabled) return
         viewModelScope.launch {
             _uiState.update { it.copy(syncingPluginIds = it.syncingPluginIds + entry.id) }
             val fetched = repo.syncPlugin(entry)

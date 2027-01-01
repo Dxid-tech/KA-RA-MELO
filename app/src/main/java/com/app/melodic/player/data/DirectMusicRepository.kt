@@ -1775,6 +1775,11 @@ class DirectMusicRepository(
             StreamingPluginId.CUSTOM_M3U.id -> syncM3uUrl(plugin.serverUrl, plugin.id, plugin.name)
             StreamingPluginId.YOUTUBE_MUSIC.id -> syncYouTubeMusic(plugin)
             StreamingPluginId.METROFUSE.id -> syncMetroFuse(plugin)
+            StreamingPluginId.SPOTIFY.id -> syncSpotify(plugin)
+            StreamingPluginId.DEEZER.id -> syncDeezer(plugin)
+            StreamingPluginId.SOUNDCLOUD.id -> syncSoundCloudAccount(plugin)
+            StreamingPluginId.VK_MUSIC.id -> syncVkMusic(plugin)
+            StreamingPluginId.YANDEX_MUSIC.id -> syncYandexMusic(plugin)
             else -> emptyList()
         }
     }
@@ -1945,6 +1950,156 @@ class DirectMusicRepository(
         val token = plugin.passwordOrToken.trim()
         val headers = if (token.isBlank()) emptyMap() else mapOf("Authorization" to "Bearer $token")
         return searchMetroFuse("top", base, headers).map { it.copy(pluginId = plugin.id) }
+    }
+
+    private fun accountTrack(
+        plugin: StreamingPluginEntry,
+        platform: PlatformId,
+        id: String,
+        title: String,
+        artist: String,
+        album: String = "",
+        cover: String = "",
+        durationSec: Double = 0.0,
+        audioUrl: String = ""
+    ) = Track(
+        id = "${platform.id}_${abs(id.hashCode())}",
+        title = title,
+        artist = artist.ifBlank { platform.label },
+        album = album,
+        durationSec = durationSec,
+        coverUrl = cover,
+        audioUrl = audioUrl,
+        platform = platform.id,
+        pluginId = plugin.id
+    )
+
+    private suspend fun syncSpotify(plugin: StreamingPluginEntry): List<Track> {
+        val token = plugin.passwordOrToken.trim()
+        if (token.isBlank()) return emptyList()
+        val body = httpGet("https://api.spotify.com/v1/me/tracks?limit=50", mapOf("Authorization" to "Bearer $token"))
+            ?: return emptyList()
+        return runCatching {
+            json.parseToJsonElement(body).jsonObject["items"]!!.jsonArray.mapNotNull { item ->
+                val t = item.jsonObject["track"]?.jsonObject ?: return@mapNotNull null
+                val name = t["name"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                val album = t["album"]?.jsonObject
+                accountTrack(
+                    plugin, PlatformId.SPOTIFY,
+                    t["id"]?.jsonPrimitive?.contentOrNull ?: name,
+                    name,
+                    t["artists"]?.jsonArray?.mapNotNull { it.jsonObject["name"]?.jsonPrimitive?.contentOrNull }
+                        ?.joinToString(", ").orEmpty(),
+                    album?.get("name")?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    album?.get("images")?.jsonArray?.firstOrNull()?.jsonObject?.get("url")?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    (t["duration_ms"]?.jsonPrimitive?.doubleOrNull ?: 0.0) / 1000.0
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private suspend fun syncDeezer(plugin: StreamingPluginEntry): List<Track> {
+        val token = plugin.passwordOrToken.trim()
+        val url = if (token.isBlank()) "https://api.deezer.com/chart/0/tracks?limit=50"
+        else "https://api.deezer.com/user/me/tracks?limit=100&access_token=${enc(token)}"
+        val body = httpGet(url) ?: return emptyList()
+        return runCatching {
+            json.parseToJsonElement(body).jsonObject["data"]!!.jsonArray.mapNotNull { e ->
+                val t = e.jsonObject
+                val title = t["title"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                val album = t["album"]?.jsonObject
+                accountTrack(
+                    plugin, PlatformId.DEEZER,
+                    t["id"]?.jsonPrimitive?.contentOrNull ?: title,
+                    title,
+                    t["artist"]?.jsonObject?.get("name")?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    album?.get("title")?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    album?.get("cover_xl")?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    t["duration"]?.jsonPrimitive?.doubleOrNull ?: 0.0
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private suspend fun syncSoundCloudAccount(plugin: StreamingPluginEntry): List<Track> {
+        val token = plugin.passwordOrToken.trim()
+        if (token.isBlank()) {
+            return searchNewPipeSoundCloud("trending").map { it.copy(pluginId = plugin.id) }
+        }
+        val body = httpGet(
+            "https://api.soundcloud.com/me/likes/tracks?limit=50",
+            mapOf("Authorization" to "OAuth $token")
+        ) ?: return emptyList()
+        return runCatching {
+            json.parseToJsonElement(body).jsonArray.mapNotNull { e ->
+                val t = e.jsonObject
+                val title = t["title"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                accountTrack(
+                    plugin, PlatformId.SOUNDCLOUD,
+                    t["id"]?.jsonPrimitive?.contentOrNull ?: title,
+                    title,
+                    t["user"]?.jsonObject?.get("username")?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    cover = t["artwork_url"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    durationSec = (t["duration"]?.jsonPrimitive?.doubleOrNull ?: 0.0) / 1000.0,
+                    audioUrl = t["permalink_url"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private suspend fun syncVkMusic(plugin: StreamingPluginEntry): List<Track> {
+        val token = plugin.passwordOrToken.trim()
+        if (token.isBlank()) return emptyList()
+        val body = httpGet("https://api.vk.com/method/audio.get?v=5.131&count=100&access_token=${enc(token)}")
+            ?: return emptyList()
+        return runCatching {
+            json.parseToJsonElement(body).jsonObject["response"]!!.jsonObject["items"]!!.jsonArray.mapNotNull { e ->
+                val t = e.jsonObject
+                val title = t["title"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                accountTrack(
+                    plugin, PlatformId.VK,
+                    "${t["owner_id"]?.jsonPrimitive?.contentOrNull}_${t["id"]?.jsonPrimitive?.contentOrNull}",
+                    title,
+                    t["artist"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    durationSec = t["duration"]?.jsonPrimitive?.doubleOrNull ?: 0.0,
+                    audioUrl = t["url"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private suspend fun syncYandexMusic(plugin: StreamingPluginEntry): List<Track> {
+        val token = plugin.passwordOrToken.trim()
+        if (token.isBlank()) return emptyList()
+        val headers = mapOf("Authorization" to "OAuth $token")
+        return runCatching {
+            val uid = json.parseToJsonElement(
+                httpGet("https://api.music.yandex.net/account/status", headers)!!
+            ).jsonObject["result"]!!.jsonObject["account"]!!.jsonObject["uid"]!!.jsonPrimitive.content
+            val ids = json.parseToJsonElement(
+                httpGet("https://api.music.yandex.net/users/$uid/likes/tracks", headers)!!
+            ).jsonObject["result"]!!.jsonObject["library"]!!.jsonObject["tracks"]!!.jsonArray
+                .mapNotNull { it.jsonObject["id"]?.jsonPrimitive?.contentOrNull }
+                .take(100)
+            if (ids.isEmpty()) return@runCatching emptyList<Track>()
+            json.parseToJsonElement(
+                httpGet("https://api.music.yandex.net/tracks?track-ids=${enc(ids.joinToString(","))}", headers)!!
+            ).jsonObject["result"]!!.jsonArray.mapNotNull { e ->
+                val t = e.jsonObject
+                val title = t["title"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                val cover = t["coverUri"]?.jsonPrimitive?.contentOrNull
+                    ?.let { "https://" + it.replace("%%", "400x400") }.orEmpty()
+                accountTrack(
+                    plugin, PlatformId.YANDEX,
+                    t["id"]?.jsonPrimitive?.contentOrNull ?: title,
+                    title,
+                    t["artists"]?.jsonArray?.mapNotNull { it.jsonObject["name"]?.jsonPrimitive?.contentOrNull }
+                        ?.joinToString(", ").orEmpty(),
+                    cover = cover,
+                    durationSec = (t["durationMs"]?.jsonPrimitive?.doubleOrNull ?: 0.0) / 1000.0
+                )
+            }
+        }.getOrDefault(emptyList())
     }
 
     private suspend fun syncMonochrome(plugin: StreamingPluginEntry): List<Track> {

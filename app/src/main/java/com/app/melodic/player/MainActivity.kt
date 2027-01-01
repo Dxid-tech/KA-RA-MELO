@@ -341,6 +341,7 @@ private fun MelodicRoot(
                                 bottomInset = contentBottom,
                                 onAddPlugin = { viewModel.addOrUpdatePlugin(it) },
                                 onSyncPlugin = { viewModel.syncPlugin(it) },
+                                onTogglePlugin = { plugin, on -> viewModel.setPluginEnabled(plugin, on) },
                                 onDeletePlugin = { viewModel.deletePlugin(it) },
                                 onAddNetworkStorage = { viewModel.addNetworkStorage(it) },
                                 onDeleteNetworkStorage = { viewModel.deleteNetworkStorage(it) },

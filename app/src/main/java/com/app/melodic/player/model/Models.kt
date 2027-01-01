@@ -37,7 +37,10 @@ enum class PlatformId(val id: String, val label: String) {
     AMPACHE("ampache", "Ampache"),
     RADIO_BROWSER("radio_browser", "Radio Browser"),
     INTERNET_ARCHIVE("internet_archive", "Internet Archive"),
-    CUSTOM_M3U("custom_m3u", "M3U / URL");
+    CUSTOM_M3U("custom_m3u", "M3U / URL"),
+    SPOTIFY("spotify", "Spotify"),
+    DEEZER("deezer", "Deezer"),
+    SOUNDCLOUD("soundcloud", "SoundCloud");
 
     companion object {
         fun fromId(value: String?): PlatformId =
@@ -161,7 +164,12 @@ enum class StreamingPluginId(val id: String) {
     INTERNET_ARCHIVE("internet_archive"),
     CUSTOM_M3U("custom_m3u"),
     YOUTUBE_MUSIC("youtube_music"),
-    METROFUSE("metrofuse")
+    METROFUSE("metrofuse"),
+    SPOTIFY("spotify"),
+    DEEZER("deezer"),
+    SOUNDCLOUD("soundcloud"),
+    VK_MUSIC("vk_music"),
+    YANDEX_MUSIC("yandex_music")
 }
 
 @Serializable
@@ -411,6 +419,7 @@ data class StreamingCatalogDef(
     val descEs: String,
     val defaultUrl: String = "",
     val requiresAuth: Boolean = false,
+    val tokenOnly: Boolean = false,
     val isOpenSource: Boolean = true,
     val accentHex: String = "#F59E0B"
 )

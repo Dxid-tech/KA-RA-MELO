@@ -351,18 +351,69 @@ object CatalogData {
             id = StreamingPluginId.YOUTUBE_MUSIC.id,
             name = "YouTube Music",
             category = "Cloud",
-            descEn = "Sync your liked songs and history. Username: your email (label). Token: paste your music.youtube.com cookie. Leave empty for public charts.",
-            descEs = "Sincroniza tus me gusta e historial. Usuario: tu correo (etiqueta). Token: pega la cookie de music.youtube.com. Vacío para listas públicas.",
+            descEn = "Sync your liked songs and history. Token: paste your music.youtube.com cookie. Leave empty for public charts.",
+            descEs = "Sincroniza tus me gusta e historial. Token: pega la cookie de music.youtube.com. Vacío para listas públicas.",
             defaultUrl = "https://music.youtube.com",
             requiresAuth = true,
+            tokenOnly = true,
             accentHex = "#FF0033"
+        ),
+        StreamingCatalogDef(
+            id = StreamingPluginId.SPOTIFY.id,
+            name = "Spotify",
+            category = "Cloud",
+            descEn = "Import your liked songs with an access token. Playback uses matching full tracks.",
+            descEs = "Importa tus canciones guardadas con un token de acceso. Se reproduce con la versión completa equivalente.",
+            requiresAuth = true,
+            tokenOnly = true,
+            accentHex = "#1DB954"
+        ),
+        StreamingCatalogDef(
+            id = StreamingPluginId.DEEZER.id,
+            name = "Deezer",
+            category = "Cloud",
+            descEn = "Your Deezer favorites with an access token. Empty token loads public charts.",
+            descEs = "Tus favoritos de Deezer con token de acceso. Sin token carga los éxitos públicos.",
+            requiresAuth = true,
+            tokenOnly = true,
+            accentHex = "#A238FF"
+        ),
+        StreamingCatalogDef(
+            id = StreamingPluginId.SOUNDCLOUD.id,
+            name = "SoundCloud",
+            category = "Cloud",
+            descEn = "Your SoundCloud likes with an OAuth token. Empty token loads trending.",
+            descEs = "Tus me gusta de SoundCloud con token OAuth. Sin token carga tendencias.",
+            requiresAuth = true,
+            tokenOnly = true,
+            accentHex = "#FF5500"
+        ),
+        StreamingCatalogDef(
+            id = StreamingPluginId.VK_MUSIC.id,
+            name = "VK Music",
+            category = "Cloud",
+            descEn = "Your VK audio library with an access token.",
+            descEs = "Tu biblioteca de audio de VK con token de acceso.",
+            requiresAuth = true,
+            tokenOnly = true,
+            accentHex = "#0077FF"
+        ),
+        StreamingCatalogDef(
+            id = StreamingPluginId.YANDEX_MUSIC.id,
+            name = "Yandex Music",
+            category = "Cloud",
+            descEn = "Your Yandex Music likes with an OAuth token.",
+            descEs = "Tus me gusta de Yandex Music con token OAuth.",
+            requiresAuth = true,
+            tokenOnly = true,
+            accentHex = "#FFCC00"
         ),
         StreamingCatalogDef(
             id = StreamingPluginId.METROFUSE.id,
             name = "MetroFuse",
             category = "Cloud",
-            descEn = "Connect your MetroFuse endpoint. Username: email (optional). Token: API token (optional).",
-            descEs = "Conecta tu servidor MetroFuse. Usuario: correo (opcional). Token: token API (opcional).",
+            descEn = "Connect your MetroFuse endpoint. Token: API token (optional).",
+            descEs = "Conecta tu servidor MetroFuse. Token API (opcional).",
             requiresAuth = true,
             accentHex = "#8B5CF6"
         ),

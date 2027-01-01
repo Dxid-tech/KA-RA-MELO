@@ -69,6 +69,7 @@ fun StreamingScreen(
     bottomInset: PaddingValues,
     onAddPlugin: (StreamingPluginEntry) -> Unit,
     onSyncPlugin: (StreamingPluginEntry) -> Unit,
+    onTogglePlugin: (StreamingPluginEntry, Boolean) -> Unit,
     onDeletePlugin: (String) -> Unit,
     onAddNetworkStorage: (NetworkStorageEntry) -> Unit,
     onDeleteNetworkStorage: (String) -> Unit,
@@ -219,6 +220,10 @@ fun StreamingScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
+                        Switch(
+                            checked = plugin.enabled,
+                            onCheckedChange = { onTogglePlugin(plugin, it) }
+                        )
                         if (syncing) {
                             CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp, color = colors.accent)
                         } else {
@@ -322,7 +327,7 @@ fun StreamingScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    OutlinedTextField(
+                    if (!def.tokenOnly || def.id == "metrofuse") OutlinedTextField(
                         value = serverUrl,
                         onValueChange = { serverUrl = it },
                         label = { Text("Server / Feed URL") },
@@ -330,7 +335,7 @@ fun StreamingScreen(
                         modifier = Modifier.fillMaxWidth()
                     )
                     if (def.requiresAuth) {
-                        OutlinedTextField(
+                        if (!def.tokenOnly) OutlinedTextField(
                             value = username,
                             onValueChange = { username = it },
                             label = { Text("Username (if required)") },
@@ -340,7 +345,7 @@ fun StreamingScreen(
                         OutlinedTextField(
                             value = passwordOrToken,
                             onValueChange = { passwordOrToken = it },
-                            label = { Text("Password / API Token") },
+                            label = { Text(if (def.tokenOnly) "Token" else "Password / API Token") },
                             singleLine = true,
                             visualTransformation = PasswordVisualTransformation(),
                             modifier = Modifier.fillMaxWidth()
