@@ -230,6 +230,7 @@ private fun MelodicRoot(
     state: MelodicUiState,
     viewModel: MainViewModel
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     val colors = LocalMelodicColors.current
     val s = state.strings
     val snackbarHostState = remember { SnackbarHostState() }
@@ -396,7 +397,7 @@ private fun MelodicRoot(
                                 onOpenSliderStyle = { viewModel.setSliderStyleModalOpen(true) },
                                 onOpenSubscriptions = { viewModel.navigateToSubscriptions() },
                                 onOpenStreaming = { viewModel.selectTab(NavTab.STREAMING) },
-                                onConnectGoogle = { connectGoogleYouTube() },
+                                onConnectGoogle = { (context as? MainActivity)?.connectGoogleYouTube() },
                                 onExportBackup = { viewModel.exportBackupJsonFile() },
                                 onImportBackupJson = { viewModel.importBackupJson(it) },
                                 onClearCache = { viewModel.clearCache() },
