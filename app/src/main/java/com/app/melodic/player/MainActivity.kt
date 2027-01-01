@@ -286,7 +286,8 @@ private fun MelodicRoot(
                             onMoreTrack = { viewModel.setContextTrack(it) },
                             onMoreCollection = { viewModel.setContextCollection(it) },
                             onAddAllToPlaylist = { viewModel.setAddToPlaylistCollection(it) },
-                            onDeletePlaylist = { viewModel.deletePlaylist(it) }
+                            onDeletePlaylist = { viewModel.deletePlaylist(it) },
+                            onSyncCollection = { viewModel.syncActiveCollection() }
                         )
                     } else {
                         when (state.activeTab) {
@@ -314,6 +315,7 @@ private fun MelodicRoot(
                                 onMoreTrack = { viewModel.setContextTrack(it) },
                                 onOpenCollection = { viewModel.openCollection(it) },
                                 onImportCollectionUrl = { url -> viewModel.importDirectUrl(url) },
+                                onOpenOnlineHit = { viewModel.openOnlineProfile(it) },
                                 onOpenImportUrl = { viewModel.setImportModalOpen(true) }
                             )
                             NavTab.LIBRARY -> LibraryScreen(

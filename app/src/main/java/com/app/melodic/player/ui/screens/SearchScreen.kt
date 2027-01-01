@@ -47,6 +47,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.app.melodic.player.MelodicUiState
 import com.app.melodic.player.data.CatalogData
+import com.app.melodic.player.model.OnlineCollectionHit
 import com.app.melodic.player.model.RemoteCollection
 import com.app.melodic.player.model.SearchChip
 import com.app.melodic.player.model.Track
@@ -70,6 +71,7 @@ fun SearchScreen(
     onMoreTrack: (Track) -> Unit,
     onOpenCollection: (RemoteCollection) -> Unit,
     onImportCollectionUrl: (String) -> Unit,
+    onOpenOnlineHit: (OnlineCollectionHit) -> Unit,
     onOpenImportUrl: () -> Unit
 ) {
     val s = state.strings
@@ -363,7 +365,7 @@ fun SearchScreen(
                                 Column(
                                     modifier = Modifier
                                         .size(width = 112.dp, height = 148.dp)
-                                        .clickable { onImportCollectionUrl(hit.sourceUrl) },
+                                        .clickable { onOpenOnlineHit(hit) },
                                     horizontalAlignment = Alignment.CenterHorizontally
                                 ) {
                                     CoverArt(
@@ -543,7 +545,7 @@ fun SearchScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = 16.dp)
-                                    .clickable { onImportCollectionUrl(hit.sourceUrl) },
+                                    .clickable { onOpenOnlineHit(hit) },
                                 shape = RoundedCornerShape(14.dp),
                                 color = MaterialTheme.colorScheme.surfaceContainer
                             ) {

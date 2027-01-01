@@ -396,7 +396,8 @@ data class RemoteCollection(
     val tracks: List<Track> = emptyList(),
     val description: String = "",
     val isEditablePlaylist: Boolean = false,
-    val playlistId: String? = null
+    val playlistId: String? = null,
+    val sourceUrl: String = ""
 )
 
 @Serializable

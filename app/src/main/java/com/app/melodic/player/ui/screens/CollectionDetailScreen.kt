@@ -26,6 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -85,7 +86,8 @@ fun CollectionDetailScreen(
     onMoreTrack: (Track) -> Unit,
     onMoreCollection: (RemoteCollection) -> Unit,
     onAddAllToPlaylist: (RemoteCollection) -> Unit,
-    onDeletePlaylist: (String) -> Unit
+    onDeletePlaylist: (String) -> Unit,
+    onSyncCollection: () -> Unit = {}
 ) {
     val colors = LocalMelodicColors.current
     val s = state.strings
@@ -105,7 +107,8 @@ fun CollectionDetailScreen(
             onOpenCollection = onOpenCollection,
             onMoreTrack = onMoreTrack,
             onMoreCollection = onMoreCollection,
-            onAddAllToPlaylist = onAddAllToPlaylist
+            onAddAllToPlaylist = onAddAllToPlaylist,
+            onSyncCollection = onSyncCollection
         )
         return
     }
@@ -138,6 +141,23 @@ fun CollectionDetailScreen(
                             Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (collection.sourceUrl.isNotBlank()) {
+                                if (state.isCollectionSyncing) {
+                                    androidx.compose.material3.CircularProgressIndicator(
+                                        modifier = Modifier.padding(12.dp).size(20.dp),
+                                        strokeWidth = 2.dp,
+                                        color = colors.accent
+                                    )
+                                } else {
+                                    IconButton(onClick = onSyncCollection) {
+                                        Icon(
+                                            Icons.Rounded.Sync,
+                                            contentDescription = if (s.isEs) "Sincronizar" else "Sync",
+                                            tint = colors.accent
+                                        )
+                                    }
+                                }
+                            }
                             if (collection.tracks.isNotEmpty()) {
                                 IconButton(onClick = { onAddAllToPlaylist(collection) }) {
                                     Icon(
@@ -263,7 +283,8 @@ private fun ArtistDetailContent(
     onOpenCollection: (RemoteCollection) -> Unit,
     onMoreTrack: (Track) -> Unit,
     onMoreCollection: (RemoteCollection) -> Unit,
-    onAddAllToPlaylist: (RemoteCollection) -> Unit
+    onAddAllToPlaylist: (RemoteCollection) -> Unit,
+    onSyncCollection: () -> Unit
 ) {
     val colors = LocalMelodicColors.current
     val s = state.strings
@@ -335,6 +356,26 @@ private fun ArtistDetailContent(
                     textAlign = TextAlign.Center
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (collection.sourceUrl.isNotBlank()) {
+                        if (state.isCollectionSyncing) {
+                            androidx.compose.material3.CircularProgressIndicator(
+                                modifier = Modifier.size(24.dp),
+                                strokeWidth = 2.dp,
+                                color = colors.accent
+                            )
+                        } else {
+                            Surface(
+                                shape = CircleShape,
+                                color = ArtistCardBg,
+                                border = BorderStroke(1.dp, ArtistBorder),
+                                modifier = Modifier.size(40.dp).clickable(onClick = onSyncCollection)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Rounded.Sync, null, tint = colors.accent, modifier = Modifier.size(20.dp))
+                                }
+                            }
+                        }
+                    }
                     if (collection.tracks.isNotEmpty()) {
                         Surface(
                             shape = CircleShape,

@@ -81,6 +81,7 @@ data class MelodicUiState(
     val isShareModalOpen: Boolean = false,
     val isSmartMixModalOpen: Boolean = false,
     val isAiMixLoading: Boolean = false,
+    val isCollectionSyncing: Boolean = false,
     val isImportModalOpen: Boolean = false,
     val contextTrack: Track? = null,
     val detailsTrack: Track? = null,
@@ -239,6 +240,55 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun openCollection(collection: RemoteCollection) {
         _uiState.update { it.copy(activeCollection = collection) }
+    }
+
+    // Abre el perfil al instante; el contenido se carga dentro, y se puede volver a sincronizar a mano.
+    fun openOnlineProfile(hit: OnlineCollectionHit) {
+        _uiState.update {
+            it.copy(
+                activeCollection = RemoteCollection(
+                    id = hit.id,
+                    title = hit.title,
+                    subtitle = hit.subtitle,
+                    kind = if (hit.kind == "channel") "artist" else "playlist",
+                    coverUrl = hit.coverUrl,
+                    sourceUrl = hit.sourceUrl
+                )
+            )
+        }
+        syncActiveCollection()
+    }
+
+    fun syncActiveCollection() {
+        val col = _uiState.value.activeCollection ?: return
+        if (col.sourceUrl.isBlank() || _uiState.value.isCollectionSyncing) return
+        val isEs = _uiState.value.strings.isEs
+        viewModelScope.launch {
+            _uiState.update { it.copy(isCollectionSyncing = true) }
+            val imported = runCatching { repo.importYoutubeSource(col.sourceUrl) }.getOrNull()
+            if (imported == null || imported.tracks.isEmpty()) {
+                _uiState.update { it.copy(isCollectionSyncing = false) }
+                showToast(if (isEs) "No se pudieron cargar pistas" else "Could not load tracks")
+                return@launch
+            }
+            db.upsertTracks(imported.tracks)
+            imported.channel?.let { db.upsertSubscription(it) }
+            val merged = mergeCatalogAndSaved(db.getAllTracks())
+            _uiState.update { st ->
+                val stillOpen = st.activeCollection?.sourceUrl == col.sourceUrl
+                st.copy(
+                    tracks = merged,
+                    subscriptions = db.getAllSubscriptions(),
+                    isCollectionSyncing = false,
+                    activeCollection = if (stillOpen) col.copy(
+                        subtitle = "${imported.tracks.size} canciones",
+                        coverUrl = col.coverUrl.ifBlank { imported.channel?.avatarUrl.orEmpty() },
+                        tracks = imported.tracks
+                    ) else st.activeCollection
+                )
+            }
+            showToast(if (isEs) "Sincronizado: ${imported.tracks.size} pistas" else "Synced: ${imported.tracks.size} tracks")
+        }
     }
 
     fun closeCollection() {
