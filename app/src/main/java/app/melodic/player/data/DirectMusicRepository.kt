@@ -380,9 +380,10 @@ class DirectMusicRepository(
             var nextPage: Page? = if (pl.hasNextPage()) pl.nextPage else null
             var pages = 0
             while (nextPage != null && pages < 120) {
+                val currentPage = nextPage ?: break
                 pages++
                 val more = runCatching {
-                    PlaylistInfo.getMoreItems(ServiceList.SoundCloud, pl.url, nextPage)
+                    PlaylistInfo.getMoreItems(ServiceList.SoundCloud, pl.url, currentPage)
                 }.getOrNull() ?: break
                 if (more.items.isEmpty()) break
                 allItems.addAll(more.items)
@@ -415,9 +416,10 @@ class DirectMusicRepository(
                 var nextPage: Page? = if (tabInfo.hasNextPage()) tabInfo.nextPage else null
                 var pages = 0
                 while (nextPage != null && pages < 100) {
+                    val currentPage = nextPage ?: break
                     pages++
                     val more = runCatching {
-                        ChannelTabInfo.getMoreItems(ServiceList.SoundCloud, tab, nextPage)
+                        ChannelTabInfo.getMoreItems(ServiceList.SoundCloud, tab, currentPage)
                     }.getOrNull() ?: break
                     val batch = more.items.filterIsInstance<StreamInfoItem>()
                     if (batch.isEmpty()) break
@@ -518,9 +520,10 @@ class DirectMusicRepository(
                     var nextPage: Page? = if (tabInfo.hasNextPage()) tabInfo.nextPage else null
                     var pageCount = 0
                     while (nextPage != null && pageCount < 80) {
+                        val currentPage = nextPage ?: break
                         pageCount++
                         val more = runCatching {
-                            ChannelTabInfo.getMoreItems(ServiceList.YouTube, tab, nextPage)
+                            ChannelTabInfo.getMoreItems(ServiceList.YouTube, tab, currentPage)
                         }.getOrNull() ?: break
                         val batch = more.items.filterIsInstance<StreamInfoItem>()
                         if (batch.isEmpty()) break
@@ -555,10 +558,11 @@ class DirectMusicRepository(
                 if (cid.isNotBlank() && !nextToken.isNullOrBlank()) {
                     var pages = 0
                     while (!nextToken.isNullOrBlank() && pages < 40) {
+                        val token = nextToken?.takeIf { it.isNotBlank() } ?: break
                         pages++
                         var pageLoaded = false
                         for (inst in activePipedInstances()) {
-                            val body = httpGet("$inst/nextpage/channel/$cid?nextpage=${enc(nextToken)}") ?: continue
+                            val body = httpGet("$inst/nextpage/channel/$cid?nextpage=${enc(token)}") ?: continue
                             val obj = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull() ?: continue
                             val batch = parsePipedStreamList(obj["relatedStreams"]?.jsonArray, fallbackArtist = name)
                             batch.forEach { allTracks.putIfAbsent(it.id, it) }
@@ -601,9 +605,10 @@ class DirectMusicRepository(
                 var nextPage: Page? = if (info.hasNextPage()) info.nextPage else null
                 var pageCount = 0
                 while (nextPage != null && pageCount < 150) {
+                    val currentPage = nextPage ?: break
                     pageCount++
                     val more = runCatching {
-                        PlaylistInfo.getMoreItems(ServiceList.YouTube, info.url, nextPage)
+                        PlaylistInfo.getMoreItems(ServiceList.YouTube, info.url, currentPage)
                     }.getOrNull() ?: break
                     if (more.items.isEmpty()) break
                     allItems.addAll(more.items)
@@ -628,8 +633,9 @@ class DirectMusicRepository(
                 var nextToken = obj["nextpage"]?.jsonPrimitive?.contentOrNull
                 var pages = 0
                 while (!nextToken.isNullOrBlank() && pages < 60) {
+                    val token = nextToken?.takeIf { it.isNotBlank() } ?: break
                     pages++
-                    val nextBody = httpGet("$inst/nextpage/playlists/$listId?nextpage=${enc(nextToken)}") ?: break
+                    val nextBody = httpGet("$inst/nextpage/playlists/$listId?nextpage=${enc(token)}") ?: break
                     val nextObj = runCatching { json.parseToJsonElement(nextBody).jsonObject }.getOrNull() ?: break
                     val batch = parsePipedStreamList(nextObj["relatedStreams"]?.jsonArray)
                     if (batch.isEmpty()) break
@@ -1031,8 +1037,8 @@ class DirectMusicRepository(
                 is JsonObject -> root["tracks"]?.jsonArray
                     ?: root["items"]?.jsonArray
                     ?: root["results"]?.jsonArray
-                    ?: return@runCatching emptyList()
-                else -> return@runCatching emptyList()
+                    ?: return@runCatching emptyList<Track>()
+                else -> return@runCatching emptyList<Track>()
             }
             arr.mapNotNull { elem ->
                 val obj = elem.jsonObject
