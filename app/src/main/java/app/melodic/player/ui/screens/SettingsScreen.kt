@@ -96,6 +96,7 @@ fun SettingsScreen(
     onOpenSliderStyle: () -> Unit,
     onOpenSubscriptions: () -> Unit = {},
     onOpenStreaming: () -> Unit = {},
+    onConnectGoogle: () -> Unit = {},
     onExportBackup: () -> File,
     onImportBackupJson: (String) -> Unit,
     onClearCache: () -> Unit,
@@ -243,6 +244,30 @@ fun SettingsScreen(
                             Text(if (s.isEs) "Editar" else "Edit", color = colors.accent)
                         }
                     }
+                }
+            }
+        }
+
+        // Google / YouTube account
+        item {
+            SettingsCard(title = "YouTube / Google", icon = Icons.Rounded.Person) {
+                Text(
+                    if (s.isEs) "Sincroniza tus me gusta y tus listas de YouTube con Melodic."
+                    else "Sync your YouTube likes and playlists with Melodic.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(8.dp))
+                androidx.compose.material3.Button(
+                    onClick = onConnectGoogle,
+                    enabled = !state.isGoogleSyncing
+                ) {
+                    Text(
+                        when {
+                            state.isGoogleSyncing -> if (s.isEs) "Sincronizando…" else "Syncing…"
+                            else -> if (s.isEs) "Iniciar sesión con Google y sincronizar" else "Sign in with Google & sync"
+                        }
+                    )
                 }
             }
         }

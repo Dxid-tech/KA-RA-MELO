@@ -1937,6 +1937,68 @@ class DirectMusicRepository(
         }.getOrDefault(emptyList())
     }
 
+    class GoogleYouTubeLibrary(val liked: List<Track>, val others: List<Track>)
+
+    /** Reads the signed-in Google account's liked videos and playlists with the YouTube Data API v3. */
+    suspend fun syncGoogleYouTube(accessToken: String): GoogleYouTubeLibrary {
+        val headers = mapOf("Authorization" to "Bearer $accessToken")
+        val api = "https://www.googleapis.com/youtube/v3"
+
+        fun toTrack(item: JsonObject, videoIdOf: (JsonObject) -> String?): Track? {
+            val sn = item["snippet"]?.jsonObject ?: return null
+            val vid = videoIdOf(item) ?: return null
+            val title = sn["title"]?.jsonPrimitive?.contentOrNull ?: return null
+            if (title == "Private video" || title == "Deleted video") return null
+            val thumbs = sn["thumbnails"]?.jsonObject
+            val cover = (thumbs?.get("high") ?: thumbs?.get("medium") ?: thumbs?.get("default"))
+                ?.jsonObject?.get("url")?.jsonPrimitive?.contentOrNull
+                ?: "https://i.ytimg.com/vi/$vid/hqdefault.jpg"
+            val artist = (sn["videoOwnerChannelTitle"] ?: sn["channelTitle"])
+                ?.jsonPrimitive?.contentOrNull.orEmpty().removeSuffix(" - Topic").ifBlank { "YouTube" }
+            return Track(
+                id = "yt_$vid",
+                title = title,
+                artist = artist,
+                coverUrl = cover,
+                youtubeId = vid,
+                platform = PlatformId.YOUTUBE.id,
+                codec = "AAC",
+                bitrateKbps = 256
+            )
+        }
+
+        suspend fun pages(url: String, maxPages: Int, handle: (JsonObject) -> Unit) {
+            var token: String? = null
+            repeat(maxPages) {
+                val full = if (token == null) url else "$url&pageToken=$token"
+                val body = httpGet(full, headers) ?: return
+                val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull() ?: return
+                root["items"]?.jsonArray?.forEach { handle(it.jsonObject) }
+                token = root["nextPageToken"]?.jsonPrimitive?.contentOrNull
+                if (token == null) return
+            }
+        }
+
+        val liked = LinkedHashMap<String, Track>()
+        pages("$api/videos?part=snippet&myRating=like&maxResults=50", 200) { item ->
+            toTrack(item) { it["id"]?.jsonPrimitive?.contentOrNull }?.let { liked.putIfAbsent(it.id, it) }
+        }
+
+        val playlistIds = mutableListOf<String>()
+        pages("$api/playlists?part=snippet&mine=true&maxResults=50", 20) { item ->
+            item["id"]?.jsonPrimitive?.contentOrNull?.let { playlistIds += it }
+        }
+        val others = LinkedHashMap<String, Track>()
+        for (pid in playlistIds) {
+            pages("$api/playlistItems?part=snippet&playlistId=$pid&maxResults=50", 100) { item ->
+                toTrack(item) {
+                    it["snippet"]?.jsonObject?.get("resourceId")?.jsonObject?.get("videoId")?.jsonPrimitive?.contentOrNull
+                }?.let { if (it.id !in liked) others.putIfAbsent(it.id, it) }
+            }
+        }
+        return GoogleYouTubeLibrary(liked.values.toList(), others.values.toList())
+    }
+
     private suspend fun syncYouTubeMusic(plugin: StreamingPluginEntry): List<Track> {
         val cookie = plugin.passwordOrToken.trim()
         val tracks = if (cookie.isNotBlank()) {

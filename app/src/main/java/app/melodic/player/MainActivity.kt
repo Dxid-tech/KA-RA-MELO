@@ -1,6 +1,12 @@
 package app.melodic.player
 
 import android.content.Intent
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import com.google.android.gms.auth.api.identity.AuthorizationRequest
+import com.google.android.gms.auth.api.identity.AuthorizationResult
+import com.google.android.gms.auth.api.identity.Identity
+import com.google.android.gms.common.api.Scope
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -95,6 +101,37 @@ import app.melodic.player.ui.theme.ObsidianBg
 class MainActivity : ComponentActivity() {
 
     private val viewModel: MainViewModel by viewModels()
+
+    private val googleAuthLauncher = registerForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        runCatching {
+            Identity.getAuthorizationClient(this).getAuthorizationResultFromIntent(result.data)
+        }.onSuccess { handleGoogleAuth(it) }
+            .onFailure { viewModel.showToast("Google: no se pudo iniciar sesión") }
+    }
+
+    private fun handleGoogleAuth(result: AuthorizationResult) {
+        val token = result.accessToken
+        if (token.isNullOrBlank()) viewModel.showToast("Google: sin permiso de YouTube")
+        else viewModel.syncGoogleYouTube(token)
+    }
+
+    fun connectGoogleYouTube() {
+        val request = AuthorizationRequest.builder()
+            .setRequestedScopes(listOf(Scope("https://www.googleapis.com/auth/youtube.readonly")))
+            .build()
+        Identity.getAuthorizationClient(this).authorize(request)
+            .addOnSuccessListener { result ->
+                val pending = result.pendingIntent
+                if (result.hasResolution() && pending != null) {
+                    googleAuthLauncher.launch(IntentSenderRequest.Builder(pending.intentSender).build())
+                } else {
+                    handleGoogleAuth(result)
+                }
+            }
+            .addOnFailureListener { viewModel.showToast("Google: ${it.message ?: "error"}") }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -359,6 +396,7 @@ private fun MelodicRoot(
                                 onOpenSliderStyle = { viewModel.setSliderStyleModalOpen(true) },
                                 onOpenSubscriptions = { viewModel.navigateToSubscriptions() },
                                 onOpenStreaming = { viewModel.selectTab(NavTab.STREAMING) },
+                                onConnectGoogle = { connectGoogleYouTube() },
                                 onExportBackup = { viewModel.exportBackupJsonFile() },
                                 onImportBackupJson = { viewModel.importBackupJson(it) },
                                 onClearCache = { viewModel.clearCache() },

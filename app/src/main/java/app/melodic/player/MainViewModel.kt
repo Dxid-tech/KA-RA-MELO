@@ -82,6 +82,7 @@ data class MelodicUiState(
     val isSmartMixModalOpen: Boolean = false,
     val isAiMixLoading: Boolean = false,
     val isCollectionSyncing: Boolean = false,
+    val isGoogleSyncing: Boolean = false,
     val isImportModalOpen: Boolean = false,
     val contextTrack: Track? = null,
     val detailsTrack: Track? = null,
@@ -1005,6 +1006,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update { it.copy(plugins = db.getAllPlugins()) }
             _uiState.update { it.copy(tracks = mergeCatalogAndSaved(db.getAllTracks())) }
             if (enabled) syncPlugin(entry.copy(enabled = true))
+        }
+    }
+
+    fun syncGoogleYouTube(accessToken: String) {
+        if (_uiState.value.isGoogleSyncing) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isGoogleSyncing = true) }
+            val lib = repo.syncGoogleYouTube(accessToken)
+            val all = lib.liked + lib.others
+            if (all.isNotEmpty()) db.upsertTracks(all)
+            lib.liked.forEach { db.setLiked(it.id, true) }
+            val liked = db.getLikedIds()
+            _uiState.update {
+                it.copy(
+                    tracks = mergeCatalogAndSaved(db.getAllTracks()),
+                    likedTrackIds = liked,
+                    isGoogleSyncing = false
+                )
+            }
+            showToast(
+                if (all.isEmpty()) "YouTube: no se encontraron canciones"
+                else "YouTube: ${lib.liked.size} me gusta y ${lib.others.size} de tus listas"
+            )
         }
     }
 
