@@ -45,6 +45,12 @@ class MelodicPlayerController(
     private var shuffleEnabled = false
     private var repeatMode = RepeatMode.ALL
     private var infiniteQueue = true
+    private var playbackSpeed = 1.0f
+
+    // Non-repeating shuffle cycle and history stack for genuine shuffle UX
+    private val shuffleBag = mutableListOf<Int>()
+    private val playHistoryIndices = mutableListOf<Int>()
+
     private var onTrackStarted: ((Track) -> Unit)? = null
     private var onProvideInfiniteTracks: ((Track) -> List<Track>)? = null
 
@@ -62,6 +68,7 @@ class MelodicPlayerController(
     fun ensurePlayer(): ExoPlayer {
         exoPlayer?.let { return it }
         val player = MelodicPlaybackService.createExoPlayer(app)
+        player.setPlaybackSpeed(playbackSpeed.coerceIn(0.5f, 2.0f))
         player.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 _snapshot.update { it.copy(isPlaying = isPlaying) }
@@ -82,6 +89,7 @@ class MelodicPlayerController(
                 }
                 if (playbackState == Player.STATE_READY) {
                     effects.attachToSession(player.audioSessionId)
+                    player.setPlaybackSpeed(playbackSpeed.coerceIn(0.5f, 2.0f))
                     _snapshot.update { it.copy(errorMessage = null) }
                 }
                 if (playbackState == Player.STATE_ENDED) {
@@ -124,17 +132,43 @@ class MelodicPlayerController(
         }
     }
 
-    fun updatePlaybackPrefs(shuffle: Boolean, repeat: RepeatMode, infinite: Boolean) {
+    fun updatePlaybackPrefs(
+        shuffle: Boolean,
+        repeat: RepeatMode,
+        infinite: Boolean,
+        speed: Float = 1.0f
+    ) {
+        val shuffleChanged = shuffleEnabled != shuffle
         shuffleEnabled = shuffle
         repeatMode = repeat
         infiniteQueue = infinite
+        val safeSpeed = speed.coerceIn(0.5f, 2.0f)
+        if (playbackSpeed != safeSpeed) {
+            playbackSpeed = safeSpeed
+            exoPlayer?.setPlaybackSpeed(safeSpeed)
+        }
+        if (shuffleChanged) {
+            rebuildShuffleBag()
+        }
     }
 
     fun applyAudioSettings(settings: AudioEngineSettings) {
         effects.applySettings(settings)
     }
 
-    fun playTrack(track: Track, newQueue: List<Track>? = null) {
+    private fun rebuildShuffleBag() {
+        shuffleBag.clear()
+        val snap = _snapshot.value
+        if (snap.queue.size > 1) {
+            shuffleBag.addAll(snap.queue.indices.filter { it != snap.currentIndex }.shuffled())
+        }
+    }
+
+    fun playTrack(
+        track: Track,
+        newQueue: List<Track>? = null,
+        preserveShuffleCycle: Boolean = false
+    ) {
         fallbackAttemptedIds.remove(track.id)
         val queue = newQueue?.takeIf { it.isNotEmpty() } ?: run {
             val existing = _snapshot.value.queue
@@ -152,6 +186,13 @@ class MelodicPlayerController(
                 errorMessage = null,
                 streamSpecs = buildSpecs(track)
             )
+        }
+        if (!preserveShuffleCycle) {
+            playHistoryIndices.clear()
+            shuffleBag.clear()
+            if (queue.size > 1) {
+                shuffleBag.addAll(queue.indices.filter { it != idx }.shuffled())
+            }
         }
         onTrackStarted?.invoke(track)
         resolveAndPlay(track, isFallback = false)
@@ -214,6 +255,7 @@ class MelodicPlayerController(
                 .build()
 
             player.setMediaItem(item)
+            player.setPlaybackSpeed(playbackSpeed.coerceIn(0.5f, 2.0f))
             player.prepare()
             player.play()
             startServiceIfNeeded()
@@ -254,24 +296,66 @@ class MelodicPlayerController(
             return
         }
 
-        val nextIdx = if (shuffleEnabled && queue.size > 1) {
-            val candidates = queue.indices.filter { it != state.currentIndex }
-            candidates.random()
-        } else {
-            state.currentIndex + 1
+        if (shuffleEnabled && queue.size > 1) {
+            shuffleBag.removeAll { it !in queue.indices || it == state.currentIndex }
+            if (shuffleBag.isEmpty()) {
+                if (repeatMode == RepeatMode.ALL) {
+                    shuffleBag.addAll(queue.indices.filter { it != state.currentIndex }.shuffled())
+                } else if (infiniteQueue && state.currentTrack != null) {
+                    val more = onProvideInfiniteTracks?.invoke(state.currentTrack).orEmpty()
+                        .filter { cand -> queue.none { it.id == cand.id } }
+                    if (more.isNotEmpty()) {
+                        val expanded = queue + more
+                        val firstNewIdx = queue.size
+                        shuffleBag.addAll((firstNewIdx + 1 until expanded.size).shuffled())
+                        if (state.currentIndex in queue.indices) {
+                            playHistoryIndices.add(state.currentIndex)
+                        }
+                        playTrack(more.first(), expanded, preserveShuffleCycle = true)
+                    } else {
+                        _snapshot.update { it.copy(isPlaying = false, positionMs = it.durationMs) }
+                    }
+                    return
+                } else {
+                    _snapshot.update { it.copy(isPlaying = false, positionMs = it.durationMs) }
+                    return
+                }
+            }
+
+            if (shuffleBag.isNotEmpty()) {
+                val nextIdx = shuffleBag.removeAt(0)
+                if (state.currentIndex in queue.indices) {
+                    playHistoryIndices.add(state.currentIndex)
+                    if (playHistoryIndices.size > 200) playHistoryIndices.removeAt(0)
+                }
+                playTrack(queue[nextIdx], queue, preserveShuffleCycle = true)
+                return
+            }
         }
 
+        val nextIdx = state.currentIndex + 1
         if (nextIdx < queue.size) {
-            playTrack(queue[nextIdx], queue)
+            if (state.currentIndex in queue.indices) {
+                playHistoryIndices.add(state.currentIndex)
+                if (playHistoryIndices.size > 200) playHistoryIndices.removeAt(0)
+            }
+            playTrack(queue[nextIdx], queue, preserveShuffleCycle = true)
         } else if (repeatMode == RepeatMode.ALL) {
-            playTrack(queue.first(), queue)
+            if (state.currentIndex in queue.indices) {
+                playHistoryIndices.add(state.currentIndex)
+            }
+            playTrack(queue.first(), queue, preserveShuffleCycle = true)
         } else if (infiniteQueue && state.currentTrack != null) {
             val more = onProvideInfiniteTracks?.invoke(state.currentTrack).orEmpty()
                 .filter { cand -> queue.none { it.id == cand.id } }
             if (more.isNotEmpty()) {
                 val expanded = queue + more
                 playTrack(more.first(), expanded)
+            } else {
+                _snapshot.update { it.copy(isPlaying = false, positionMs = it.durationMs) }
             }
+        } else {
+            _snapshot.update { it.copy(isPlaying = false, positionMs = it.durationMs) }
         }
     }
 
@@ -283,8 +367,15 @@ class MelodicPlayerController(
         }
         val queue = state.queue
         if (queue.isEmpty()) return
+        while (playHistoryIndices.isNotEmpty()) {
+            val histIdx = playHistoryIndices.removeAt(playHistoryIndices.lastIndex)
+            if (histIdx in queue.indices && histIdx != state.currentIndex) {
+                playTrack(queue[histIdx], queue, preserveShuffleCycle = true)
+                return
+            }
+        }
         val prevIdx = if (state.currentIndex - 1 >= 0) state.currentIndex - 1 else queue.lastIndex
-        playTrack(queue[prevIdx], queue)
+        playTrack(queue[prevIdx], queue, preserveShuffleCycle = true)
     }
 
     private fun handleTrackEnded() {
@@ -292,7 +383,7 @@ class MelodicPlayerController(
         if (repeatMode == RepeatMode.ONE) {
             seekTo(0L)
             exoPlayer?.play()
-        } else if (state.currentIndex + 1 < state.queue.size || repeatMode == RepeatMode.ALL || infiniteQueue) {
+        } else if (shuffleEnabled || state.currentIndex + 1 < state.queue.size || repeatMode == RepeatMode.ALL || infiniteQueue) {
             next()
         } else {
             _snapshot.update { it.copy(isPlaying = false, positionMs = it.durationMs) }
@@ -310,6 +401,7 @@ class MelodicPlayerController(
             if (existingIdx != state.currentIndex) mutable.add(insertAt, track)
             state.copy(queue = mutable)
         }
+        rebuildShuffleBag()
     }
 
     fun addToQueueEnd(track: Track) {
@@ -317,6 +409,7 @@ class MelodicPlayerController(
             if (state.queue.any { it.id == track.id }) state
             else state.copy(queue = state.queue + track)
         }
+        rebuildShuffleBag()
     }
 
     fun removeFromQueue(index: Int) {
@@ -331,6 +424,7 @@ class MelodicPlayerController(
             }
             state.copy(queue = mutable, currentIndex = newIdx)
         }
+        rebuildShuffleBag()
     }
 
     fun moveQueueItem(fromIndex: Int, toIndex: Int) {
@@ -372,6 +466,7 @@ class MelodicPlayerController(
                 streamSpecs = buildSpecs(track)
             )
         }
+        rebuildShuffleBag()
     }
 
     private fun startProgressTicker() {

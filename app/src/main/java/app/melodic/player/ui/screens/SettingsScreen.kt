@@ -25,9 +25,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.Backup
+import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.CleaningServices
+import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Language
@@ -72,11 +73,14 @@ import app.melodic.player.model.Language
 import app.melodic.player.model.MiniPlayerBgStyle
 import app.melodic.player.model.PlayerBackground
 import app.melodic.player.model.PlayerLayout
+import app.melodic.player.model.RepeatMode
 import app.melodic.player.model.UserProfile
 import app.melodic.player.ui.theme.LocalMelodicColors
 import app.melodic.player.ui.theme.ObsidianBg
 import app.melodic.player.ui.theme.parseHexColor
 import java.io.File
+import java.util.Locale
+import kotlin.math.roundToInt
 
 @Composable
 fun SettingsScreen(
@@ -157,7 +161,7 @@ fun SettingsScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(settings.profile.name, style = MaterialTheme.typography.titleMedium)
                             Text(settings.profile.handle, style = MaterialTheme.typography.bodySmall, color = colors.accent)
                             if (settings.profile.tags.isNotEmpty()) {
@@ -203,12 +207,12 @@ fun SettingsScreen(
         }
 
         // Language
-        if (matches("language", "idioma", "english", "español")) {
+        if (matches("language", "idioma", "english", "español", "sistema")) {
             item {
                 SettingsCard(title = s.languageTitle, icon = Icons.Rounded.Language) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf(
-                            Language.SYSTEM to "System",
+                            Language.SYSTEM to (if (s.isEs) "Sistema" else "System"),
                             Language.ES to "Español",
                             Language.EN to "English"
                         ).forEach { (lang, label) ->
@@ -224,10 +228,13 @@ fun SettingsScreen(
         }
 
         // Player & Slider Style
-        if (matches("player", "reproductor", "slider", "vinyl", "layout", "barra")) {
+        if (matches("player", "reproductor", "slider", "vinyl", "vinilo", "layout", "barra", "fondo")) {
             item {
                 SettingsCard(title = s.playerStyleTitle, icon = Icons.Rounded.PlayCircle) {
-                    Text("Player Layout", style = MaterialTheme.typography.labelLarge)
+                    Text(
+                        if (s.isEs) "Diseño del reproductor" else "Player Layout",
+                        style = MaterialTheme.typography.labelLarge
+                    )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         PlayerLayout.entries.forEach { layout ->
                             FilterChip(
@@ -237,8 +244,11 @@ fun SettingsScreen(
                             )
                         }
                     }
-                    Spacer(Modifier.height(6.dp))
-                    Text("Background Mode", style = MaterialTheme.typography.labelLarge)
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        if (s.isEs) "Modo de fondo" else "Background Mode",
+                        style = MaterialTheme.typography.labelLarge
+                    )
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(PlayerBackground.entries) { bg ->
                             FilterChip(
@@ -248,7 +258,7 @@ fun SettingsScreen(
                             )
                         }
                     }
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(4.dp))
                     OutlinedButton(onClick = onOpenSliderStyle, modifier = Modifier.fillMaxWidth()) {
                         Icon(Icons.Rounded.Tune, null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
@@ -259,7 +269,7 @@ fun SettingsScreen(
         }
 
         // Mini Player & Display
-        if (matches("mini", "display", "pantalla", "speed dial", "effects")) {
+        if (matches("mini", "display", "pantalla", "speed dial", "acceso", "effects", "visual", "badges")) {
             item {
                 SettingsCard(title = s.miniPlayerTitle, icon = Icons.Rounded.Tune) {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -271,24 +281,42 @@ fun SettingsScreen(
                             )
                         }
                     }
-                    ToggleRow("Capsule mini player", settings.miniPlayerCapsule) { v ->
+                    ToggleRow(
+                        label = if (s.isEs) "Mini reproductor tipo cápsula" else "Capsule mini player",
+                        checked = settings.miniPlayerCapsule
+                    ) { v ->
                         onUpdateSettings { it.copy(miniPlayerCapsule = v) }
                     }
-                    ToggleRow("Show platform tag badges", settings.showPlatformTag) { v ->
+                    ToggleRow(
+                        label = if (s.isEs) "Mostrar etiquetas de plataforma" else "Show platform tag badges",
+                        checked = settings.showPlatformTag
+                    ) { v ->
                         onUpdateSettings { it.copy(showPlatformTag = v) }
                     }
-                    ToggleRow("Show Speed Dial on Home", settings.showSpeedDial) { v ->
+                    ToggleRow(
+                        label = if (s.isEs) "Mostrar Acceso Rápido en Inicio" else "Show Speed Dial on Home",
+                        checked = settings.showSpeedDial
+                    ) { v ->
                         onUpdateSettings { it.copy(showSpeedDial = v) }
                     }
-                    ToggleRow("Reduce visual effects", settings.reduceEffects) { v ->
+                    ToggleRow(
+                        label = if (s.isEs) "Visualizador animado en vivo" else "Animated visualizer bars",
+                        checked = settings.visualizerEnabled
+                    ) { v ->
+                        onUpdateSettings { it.copy(visualizerEnabled = v) }
+                    }
+                    ToggleRow(
+                        label = if (s.isEs) "Reducir efectos visuales" else "Reduce visual effects",
+                        checked = settings.reduceEffects
+                    ) { v ->
                         onUpdateSettings { it.copy(reduceEffects = v) }
                     }
                 }
             }
         }
 
-        // Audio & DSP
-        if (matches("audio", "eq", "equalizer", "ecualizador", "queue", "infinite", "dsp")) {
+        // Audio, Playback Modes (Shuffle / Repeat / Speed) & DSP
+        if (matches("audio", "eq", "equalizer", "ecualizador", "queue", "cola", "infinite", "dsp", "shuffle", "aleatorio", "repeat", "repetir", "speed", "velocidad", "reproduccion")) {
             item {
                 SettingsCard(title = s.audioTitle, icon = Icons.Rounded.GraphicEq) {
                     Button(
@@ -300,55 +328,186 @@ fun SettingsScreen(
                         Spacer(Modifier.width(8.dp))
                         Text("${s.equalizer} (${settings.audio.eqBandCount}-Band)")
                     }
-                    ToggleRow("Continue queue on restart", settings.continueQueueOnRestart) { v ->
+
+                    ToggleRow(
+                        label = if (s.isEs) "Modo aleatorio (Shuffle sin repetir)" else "Shuffle mode (non-repeating)",
+                        checked = settings.shuffleEnabled
+                    ) { v ->
+                        onUpdateSettings { it.copy(shuffleEnabled = v) }
+                    }
+
+                    Text(
+                        if (s.isEs) "Modo de repetición" else "Repeat mode",
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(
+                            RepeatMode.OFF to (if (s.isEs) "Desactivado" else "Off"),
+                            RepeatMode.ALL to (if (s.isEs) "Toda la cola" else "Repeat all"),
+                            RepeatMode.ONE to (if (s.isEs) "Una canción" else "Repeat one")
+                        ).forEach { (mode, label) ->
+                            FilterChip(
+                                selected = settings.repeatMode == mode,
+                                onClick = { onUpdateSettings { it.copy(repeatMode = mode) } },
+                                label = { Text(label) }
+                            )
+                        }
+                    }
+
+                    val speedFormatted = String.format(Locale.US, "%.2fx", settings.playbackSpeed)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            if (s.isEs) "Velocidad de reproducción: $speedFormatted" else "Playback speed: $speedFormatted",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        if (settings.playbackSpeed != 1.0f) {
+                            TextButton(onClick = { onUpdateSettings { it.copy(playbackSpeed = 1.0f) } }) {
+                                Text("1.0x", color = colors.accent, style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+                    Slider(
+                        value = settings.playbackSpeed,
+                        onValueChange = { raw ->
+                            val snapped = ((raw * 20f).roundToInt() / 20f).coerceIn(0.75f, 1.5f)
+                            onUpdateSettings { s0 -> s0.copy(playbackSpeed = snapped) }
+                        },
+                        valueRange = 0.75f..1.5f
+                    )
+
+                    ToggleRow(
+                        label = if (s.isEs) "Continuar cola al reiniciar app" else "Continue queue on restart",
+                        checked = settings.continueQueueOnRestart
+                    ) { v ->
                         onUpdateSettings { it.copy(continueQueueOnRestart = v) }
                     }
-                    ToggleRow("Infinite radio queue", settings.infiniteQueue) { v ->
+                    ToggleRow(
+                        label = if (s.isEs) "Cola infinita / Radio automática" else "Infinite radio queue",
+                        checked = settings.infiniteQueue
+                    ) { v ->
                         onUpdateSettings { it.copy(infiniteQueue = v) }
+                    }
+                    ToggleRow(
+                        label = if (s.isEs) "Reproducción sin pausas (Gapless)" else "Gapless playback",
+                        checked = settings.audio.gaplessEnabled
+                    ) { v ->
+                        onUpdateSettings { it.copy(audio = it.audio.copy(gaplessEnabled = v)) }
                     }
                 }
             }
         }
 
+        // Sources & Fallback (Adapted from Melodic Web SettingsScreen.tsx)
+        if (matches("youtube", "piped", "newpipe", "invidious", "metrofuse", "respaldo", "fallback", "fuentes", "sources")) {
+            item {
+                SettingsCard(title = s.sourcesTitle, icon = Icons.Rounded.Dns) {
+                    ToggleRow(
+                        label = if (s.isEs) "Buscar y reproducir desde YouTube / YT Music" else "Search & stream YouTube / YT Music",
+                        checked = settings.youtubeEnabled
+                    ) { v ->
+                        onUpdateSettings { it.copy(youtubeEnabled = v) }
+                    }
+                    ToggleRow(
+                        label = if (s.isEs) "Respaldo Piped / Invidious (además de NewPipe)" else "Piped / Invidious fallback (alongside NewPipe)",
+                        checked = settings.pipedFallbackEnabled
+                    ) { v ->
+                        onUpdateSettings { it.copy(pipedFallbackEnabled = v) }
+                    }
+                    OutlinedTextField(
+                        value = settings.pipedInstanceUrl,
+                        onValueChange = { url -> onUpdateSettings { it.copy(pipedInstanceUrl = url) } },
+                        label = { Text(if (s.isEs) "Instancia Piped API" else "Piped API Instance") },
+                        placeholder = { Text("https://pipedapi.kavin.rocks") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = settings.metrofuseEndpoint,
+                        onValueChange = { url -> onUpdateSettings { it.copy(metrofuseEndpoint = url) } },
+                        label = { Text(if (s.isEs) "Endpoint MetroFuse (opcional)" else "MetroFuse Endpoint (optional)") },
+                        placeholder = { Text("https://your-metrofuse-api.example") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text(
+                        text = if (s.isEs) {
+                            "NewPipeExtractor nativo carga pistas completas, artistas y playlists sin límite de 30s ni tope de 200 canciones, con respaldo en Piped, Invidious, SoundCloud y Audius."
+                        } else {
+                            "Native NewPipeExtractor loads full tracks, artists, and unlimited playlists with automatic Piped, Invidious, SoundCloud, and Audius fallback."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
         // Lyrics
-        if (matches("lyrics", "letras", "lrc", "offset")) {
+        if (matches("lyrics", "letras", "lrc", "offset", "sincronizacion")) {
             item {
                 SettingsCard(title = s.lyricsSettingsTitle, icon = Icons.Rounded.Lyrics) {
-                    ToggleRow("Auto-fetch synced lyrics online", settings.autoFetchLyrics) { v ->
+                    ToggleRow(
+                        label = if (s.isEs) "Buscar letras sincronizadas automáticamente" else "Auto-fetch synced lyrics online",
+                        checked = settings.autoFetchLyrics
+                    ) { v ->
                         onUpdateSettings { it.copy(autoFetchLyrics = v) }
                     }
-                    Text("Font size: ${settings.lyricsFontSizeSp} sp", style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        if (s.isEs) "Tamaño de fuente: ${settings.lyricsFontSizeSp} sp" else "Font size: ${settings.lyricsFontSizeSp} sp",
+                        style = MaterialTheme.typography.bodySmall
+                    )
                     Slider(
                         value = settings.lyricsFontSizeSp.toFloat(),
                         onValueChange = { onUpdateSettings { s0 -> s0.copy(lyricsFontSizeSp = it.toInt()) } },
                         valueRange = 14f..30f
                     )
-                    Text("Timing offset: ${settings.lyricsOffsetMs} ms", style = MaterialTheme.typography.bodySmall)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            if (s.isEs) "Desfase de sincronización: ${settings.lyricsOffsetMs} ms" else "Timing offset: ${settings.lyricsOffsetMs} ms",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        if (settings.lyricsOffsetMs != 0) {
+                            TextButton(onClick = { onUpdateSettings { it.copy(lyricsOffsetMs = 0) } }) {
+                                Text("0 ms", color = colors.accent, style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
                     Slider(
                         value = settings.lyricsOffsetMs.toFloat(),
-                        onValueChange = { onUpdateSettings { s0 -> s0.copy(lyricsOffsetMs = it.toInt()) } },
-                        valueRange = -2000f..2000f
+                        onValueChange = {
+                            val step = ((it / 100f).roundToInt() * 100).coerceIn(-3000, 3000)
+                            onUpdateSettings { s0 -> s0.copy(lyricsOffsetMs = step) }
+                        },
+                        valueRange = -3000f..3000f
                     )
                 }
             }
         }
 
         // Stats
-        if (matches("stats", "estadisticas", "plays")) {
+        if (matches("stats", "estadisticas", "plays", "reproducciones")) {
             item {
                 SettingsCard(title = s.statsTitle, icon = Icons.Rounded.BarChart) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                        StatPill("Tracks", "${state.tracks.size}")
-                        StatPill("Likes", "${state.likedTrackIds.size}")
-                        StatPill("Playlists", "${state.playlists.size}")
-                        StatPill("Plays", "$totalPlays")
+                        StatPill(if (s.isEs) "Pistas" else "Tracks", "${state.tracks.size}")
+                        StatPill(if (s.isEs) "Favoritos" else "Likes", "${state.likedTrackIds.size}")
+                        StatPill(if (s.isEs) "Listas" else "Playlists", "${state.playlists.size}")
+                        StatPill(if (s.isEs) "Reprod." else "Plays", "$totalPlays")
                     }
                 }
             }
         }
 
         // Backup & Storage
-        if (matches("backup", "export", "import", "cache", "storage", "reset", "copia")) {
+        if (matches("backup", "export", "import", "cache", "storage", "reset", "copia", "restablecer")) {
             item {
                 SettingsCard(title = s.backupTitle, icon = Icons.Rounded.Backup) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -361,20 +520,20 @@ fun SettingsScreen(
                                     putExtra(Intent.EXTRA_STREAM, uri)
                                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                 }
-                                context.startActivity(Intent.createChooser(intent, "Export Melodic backup"))
+                                context.startActivity(Intent.createChooser(intent, if (s.isEs) "Exportar copia Melodic" else "Export Melodic backup"))
                             },
                             modifier = Modifier.weight(1f)
-                        ) { Text("Export JSON") }
+                        ) { Text(if (s.isEs) "Exportar JSON" else "Export JSON") }
                         OutlinedButton(
                             onClick = { importBackupLauncher.launch(arrayOf("application/json", "*/*")) },
                             modifier = Modifier.weight(1f)
-                        ) { Text("Import JSON") }
+                        ) { Text(if (s.isEs) "Importar JSON" else "Import JSON") }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         OutlinedButton(onClick = onClearCache, modifier = Modifier.weight(1f)) {
                             Icon(Icons.Rounded.CleaningServices, null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Clear Cache")
+                            Text(if (s.isEs) "Limpiar caché" else "Clear Cache")
                         }
                         OutlinedButton(
                             onClick = { showResetConfirm = true },
@@ -382,7 +541,7 @@ fun SettingsScreen(
                         ) {
                             Icon(Icons.Rounded.RestartAlt, null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.error)
                             Spacer(Modifier.width(6.dp))
-                            Text("Reset", color = MaterialTheme.colorScheme.error)
+                            Text(if (s.isEs) "Restablecer" else "Reset", color = MaterialTheme.colorScheme.error)
                         }
                     }
                 }
@@ -391,16 +550,20 @@ fun SettingsScreen(
 
         // About
         item {
-            SettingsCard(title = "Melodic Player", icon = Icons.Rounded.Info) {
+            SettingsCard(title = "Melodic Player · KA-RA-MELO", icon = Icons.Rounded.Info) {
                 Text(
                     "Native Android Edition · v${BuildConfig.VERSION_NAME}",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Text(
-                    "Multi-source player with local MediaStore scanning, Media3 background audio, 32-band EQ, synced LRC lyrics, and self-hosted plugin sync.",
+                    if (s.isEs) {
+                        "Reproductor multifuente con NewPipeExtractor nativo, Piped/Invidious, Media3 en segundo plano, ecualizador de 32 bandas, letras LRC sincronizadas y carga ilimitada de artistas, canales y playlists."
+                    } else {
+                        "Multi-source player with native NewPipeExtractor, Piped/Invidious, Media3 background audio, 32-band EQ, synced LRC lyrics, and unlimited playlist & channel loading."
+                    },
                     style = MaterialTheme.typography.bodySmall,
-                    color = colors.textMuted
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
@@ -415,9 +578,9 @@ fun SettingsScreen(
             title = { Text(s.profileTitle) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Display name") }, singleLine = true)
+                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text(if (s.isEs) "Nombre visible" else "Display name") }, singleLine = true)
                     OutlinedTextField(value = handle, onValueChange = { handle = it }, label = { Text("Handle") }, singleLine = true)
-                    OutlinedTextField(value = tags, onValueChange = { tags = it }, label = { Text("Tags (comma separated)") }, singleLine = true)
+                    OutlinedTextField(value = tags, onValueChange = { tags = it }, label = { Text(if (s.isEs) "Etiquetas (separadas por coma)" else "Tags (comma separated)") }, singleLine = true)
                 }
             },
             confirmButton = {
@@ -442,11 +605,16 @@ fun SettingsScreen(
     if (showResetConfirm) {
         AlertDialog(
             onDismissRequest = { showResetConfirm = false },
-            title = { Text("Factory Reset") },
-            text = { Text("This clears local playlists, likes, plugins, settings, and cached data on this device.") },
+            title = { Text(if (s.isEs) "Restablecer de fábrica" else "Factory Reset") },
+            text = {
+                Text(
+                    if (s.isEs) "Esto borrará listas locales, favoritos, plugins, ajustes y datos en caché en este dispositivo."
+                    else "This clears local playlists, likes, plugins, settings, and cached data on this device."
+                )
+            },
             confirmButton = {
                 TextButton(onClick = { onFactoryReset(); showResetConfirm = false }) {
-                    Text("Reset", color = MaterialTheme.colorScheme.error)
+                    Text(if (s.isEs) "Restablecer" else "Reset", color = MaterialTheme.colorScheme.error)
                 }
             },
             dismissButton = { TextButton(onClick = { showResetConfirm = false }) { Text(s.cancel) } }

@@ -33,7 +33,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.melodic.player.MelodicUiState
@@ -52,6 +51,7 @@ fun CollectionDetailScreen(
     bottomInset: PaddingValues,
     onBack: () -> Unit,
     onPlayTrack: (Track, List<Track>) -> Unit,
+    onShufflePlay: (List<Track>) -> Unit,
     onToggleLike: (String) -> Unit,
     onMoreTrack: (Track) -> Unit,
     onDeletePlaylist: (String) -> Unit
@@ -148,10 +148,7 @@ fun CollectionDetailScreen(
                                 Text(s.playNow)
                             }
                             OutlinedButton(
-                                onClick = {
-                                    val shuffled = collection.tracks.shuffled()
-                                    onPlayTrack(shuffled.first(), shuffled)
-                                },
+                                onClick = { onShufflePlay(collection.tracks) },
                                 shape = RoundedCornerShape(24.dp),
                                 modifier = Modifier.weight(1f)
                             ) {
@@ -169,8 +166,8 @@ fun CollectionDetailScreen(
             item {
                 Spacer(Modifier.height(12.dp))
                 EmptyStateCard(
-                    title = "Collection is empty",
-                    subtitle = "Add tracks from Home, Search, or your device library."
+                    title = if (s.isEs) "Colección vacía" else "Collection is empty",
+                    subtitle = if (s.isEs) "Añade pistas desde Inicio, Buscar o tu biblioteca local." else "Add tracks from Home, Search, or your device library."
                 )
             }
         } else {

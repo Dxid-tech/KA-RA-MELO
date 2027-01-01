@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -133,11 +134,16 @@ class MainActivity : ComponentActivity() {
             "(?:music\\.|www\\.|m\\.)?youtube\\.com/(@[A-Za-z0-9._-]+)",
             RegexOption.IGNORE_CASE
         ).find(noQuery)
-        val isChannel = handleMatch != null || cleanUrl.contains("/channel/", ignoreCase = true)
+        val isChannel = handleMatch != null ||
+            cleanUrl.contains("/channel/", ignoreCase = true) ||
+            cleanUrl.contains("/c/", ignoreCase = true) ||
+            cleanUrl.contains("/user/", ignoreCase = true)
         val isPlaylist = cleanUrl.contains("list=", ignoreCase = true)
         val isVideoOrStream = cleanUrl.contains("v=", ignoreCase = true) ||
             cleanUrl.contains("youtu.be/", ignoreCase = true) ||
             cleanUrl.contains("/shorts/", ignoreCase = true) ||
+            cleanUrl.contains("/live/", ignoreCase = true) ||
+            cleanUrl.contains("youtube.com", ignoreCase = true) ||
             cleanUrl.contains("soundcloud.com/", ignoreCase = true) ||
             cleanUrl.endsWith(".m3u", ignoreCase = true) ||
             cleanUrl.endsWith(".m3u8", ignoreCase = true)
@@ -153,19 +159,15 @@ class MainActivity : ComponentActivity() {
                 viewModel.selectLibrarySubtab(LibrarySubtab.PLAYLISTS)
             } else if (isChannel) {
                 viewModel.selectTab(NavTab.LIBRARY)
+                viewModel.selectLibrarySubtab(LibrarySubtab.SUBSCRIPTIONS)
             }
-            viewModel.showToast("Importando enlace...")
             viewModel.importDirectUrl(importTarget)
             return
         }
 
-        val searchTarget = if (cleanUrl.contains("youtube.com", ignoreCase = true) ||
-            cleanUrl.contains("youtu.be", ignoreCase = true)
-        ) noQuery else cleanUrl
-
         viewModel.selectTab(NavTab.SEARCH)
-        viewModel.setSearchQuery(searchTarget)
-        viewModel.executeSearch(searchTarget)
+        viewModel.setSearchQuery(cleanUrl)
+        viewModel.executeSearch(cleanUrl)
     }
 }
 
@@ -199,7 +201,7 @@ private fun MelodicRoot(
             .fillMaxSize()
             .background(ObsidianBg)
     ) {
-        val isExpanded = maxWidth >= 600.dp
+        val isExpanded = maxWidth >= 700.dp
 
         Scaffold(
             containerColor = ObsidianBg,
@@ -207,11 +209,7 @@ private fun MelodicRoot(
             snackbarHost = { SnackbarHost(snackbarHostState) },
             bottomBar = {
                 if (!isExpanded) {
-                    Column(
-                        modifier = Modifier
-                            .background(Color(0xE80A0B0F))
-                            .navigationBarsPadding()
-                    ) {
+                    Column(modifier = Modifier.background(Color(0xFF0A0B0F))) {
                         state.player.currentTrack?.let { current ->
                             val progress = if (state.player.durationMs > 0L) {
                                 (state.player.positionMs.toFloat() / state.player.durationMs.toFloat()).coerceIn(0f, 1f)
@@ -228,10 +226,9 @@ private fun MelodicRoot(
                                 onTogglePlay = { viewModel.togglePlayPause() },
                                 onNext = { viewModel.nextTrack() },
                                 onToggleLike = { viewModel.toggleLike(current.id) },
-                                modifier = Modifier.padding(top = 6.dp, bottom = 6.dp)
+                                modifier = Modifier.padding(top = 6.dp, bottom = 4.dp)
                             )
                         }
-
                         NavigationBar(
                             containerColor = Color(0xFF0A0B0F),
                             tonalElevation = 0.dp
@@ -293,6 +290,7 @@ private fun MelodicRoot(
                             bottomInset = contentBottom,
                             onBack = { viewModel.closeCollection() },
                             onPlayTrack = { t, q -> viewModel.playTrack(t, q) },
+                            onShufflePlay = { list -> viewModel.shufflePlay(list) },
                             onToggleLike = { viewModel.toggleLike(it) },
                             onMoreTrack = { viewModel.setContextTrack(it) },
                             onDeletePlaylist = { viewModel.deletePlaylist(it) }
@@ -322,6 +320,7 @@ private fun MelodicRoot(
                                 onToggleLike = { viewModel.toggleLike(it) },
                                 onMoreTrack = { viewModel.setContextTrack(it) },
                                 onOpenCollection = { viewModel.openCollection(it) },
+                                onImportCollectionUrl = { url -> viewModel.importDirectUrl(url) },
                                 onOpenImportUrl = { viewModel.setImportModalOpen(true) }
                             )
                             NavTab.LIBRARY -> LibraryScreen(
@@ -330,10 +329,12 @@ private fun MelodicRoot(
                                 onSelectSubtab = { viewModel.selectLibrarySubtab(it) },
                                 onSortChange = { viewModel.setLibrarySort(it) },
                                 onPlayTrack = { t, q -> viewModel.playTrack(t, q) },
+                                onShufflePlay = { list -> viewModel.shufflePlay(list) },
                                 onToggleLike = { viewModel.toggleLike(it) },
                                 onMoreTrack = { viewModel.setContextTrack(it) },
                                 onCreatePlaylist = { name, desc -> viewModel.createPlaylist(name, desc) },
                                 onOpenCollection = { viewModel.openCollection(it) },
+                                onOpenSubscription = { sub -> viewModel.openSubscription(sub) },
                                 onScanDevice = { viewModel.scanDeviceMediaStore() },
                                 onImportFiles = { viewModel.importAudioFiles(it) },
                                 onImportFolder = { viewModel.importFolderTree(it) },
@@ -433,6 +434,9 @@ private fun MelodicRoot(
                 },
                 onSaveCustomLyrics = { raw ->
                     state.player.currentTrack?.id?.let { viewModel.saveCustomLyrics(it, raw) }
+                },
+                onAdjustLyricsOffset = { delta ->
+                    viewModel.adjustLyricsOffset(delta)
                 }
             )
         }

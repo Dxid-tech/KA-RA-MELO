@@ -3,10 +3,10 @@ package app.melodic.player.model
 import kotlinx.serialization.Serializable
 
 @Serializable
-enum class Language(val code: String) {
-    SYSTEM("system"),
-    ES("es"),
-    EN("en")
+enum class Language {
+    SYSTEM,
+    ES,
+    EN
 }
 
 @Serializable
@@ -257,6 +257,16 @@ data class SpeedDialItem(
 )
 
 @Serializable
+data class OnlineCollectionHit(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val kind: String, // "channel" | "playlist"
+    val coverUrl: String = "",
+    val sourceUrl: String
+)
+
+@Serializable
 data class StreamingPluginEntry(
     val id: String,
     val pluginType: String,
@@ -343,6 +353,7 @@ data class AppSettings(
     val infiniteQueue: Boolean = true,
     val shuffleEnabled: Boolean = false,
     val repeatMode: RepeatMode = RepeatMode.ALL,
+    val playbackSpeed: Float = 1.0f,
     val lyricsFontSizeSp: Int = 20,
     val lyricsOffsetMs: Int = 0,
     val autoFetchLyrics: Boolean = true,
@@ -357,6 +368,10 @@ data class AppSettings(
     ),
     val dlnaEnabled: Boolean = false,
     val castEnabled: Boolean = false,
+    val youtubeEnabled: Boolean = true,
+    val pipedFallbackEnabled: Boolean = true,
+    val pipedInstanceUrl: String = "https://pipedapi.kavin.rocks",
+    val metrofuseEndpoint: String = "",
     val audio: AudioEngineSettings = AudioEngineSettings()
 )
 
@@ -406,9 +421,9 @@ data class PlayerSnapshot(
     val isBuffering: Boolean = false,
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
+    val audioSessionId: Int = 0,
     val errorMessage: String? = null,
     val streamSpecs: AudioStreamSpecs = AudioStreamSpecs(),
     val sleepTimerEndMs: Long? = null,
-    val audioSessionId: Int = 0,
     val visualizerLevels: List<Float> = List(24) { 0.08f }
 )

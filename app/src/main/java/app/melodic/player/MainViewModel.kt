@@ -19,6 +19,7 @@ import app.melodic.player.model.LyricsResult
 import app.melodic.player.model.MiniPlayerBgStyle
 import app.melodic.player.model.NavTab
 import app.melodic.player.model.NetworkStorageEntry
+import app.melodic.player.model.OnlineCollectionHit
 import app.melodic.player.model.PlayerBackground
 import app.melodic.player.model.PlayerLayout
 import app.melodic.player.model.PlayerSliderStyle
@@ -33,6 +34,8 @@ import app.melodic.player.model.StreamingPluginEntry
 import app.melodic.player.model.Track
 import app.melodic.player.model.UserProfile
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -65,6 +68,7 @@ data class MelodicUiState(
     val searchQuery: String = "",
     val searchChip: SearchChip = SearchChip.ALL,
     val onlineSearchResults: List<Track> = emptyList(),
+    val searchCollectionHits: List<OnlineCollectionHit> = emptyList(),
     val isSearchingOnline: Boolean = false,
     val librarySortMode: SortMode = SortMode.RECENT,
     val librarySortAsc: Boolean = false,
@@ -86,7 +90,8 @@ data class MelodicUiState(
     val isScanningLocal: Boolean = false,
     val syncingPluginIds: Set<String> = emptySet(),
     val duplicateGroups: List<List<Track>> = emptyList(),
-    val toastMessage: String? = null) {
+    val toastMessage: String? = null
+) {
     val favoriteTracks: List<Track>
         get() = tracks.filter { it.id in likedTrackIds }
 
@@ -146,10 +151,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         strings = resolveStrings(settings.language)
                     )
                 }
+                repo.updateSourceConfig(
+                    youtubeEnabled = settings.youtubeEnabled,
+                    pipedFallbackEnabled = settings.pipedFallbackEnabled,
+                    pipedInstanceUrl = settings.pipedInstanceUrl,
+                    metrofuseEndpoint = settings.metrofuseEndpoint
+                )
                 playerController.updatePlaybackPrefs(
                     shuffle = settings.shuffleEnabled,
                     repeat = settings.repeatMode,
-                    infinite = settings.infiniteQueue
+                    infinite = settings.infiniteQueue,
+                    speed = settings.playbackSpeed
                 )
                 playerController.applyAudioSettings(settings.audio)
             }
@@ -176,7 +188,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val settings = settingsStore.settingsFlow.first()
             if (settings.continueQueueOnRestart && lastTrackId != null) {
                 mergedTracks.firstOrNull { it.id == lastTrackId }?.let { last ->
-                    playerController.restoreLastTrackSilently(last, mergedTracks.take(20))
+                    playerController.restoreLastTrackSilently(last, mergedTracks.take(40))
                 }
             }
 
@@ -238,6 +250,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         playerController.playTrack(track, queue ?: _uiState.value.tracks)
     }
 
+    fun shufflePlay(tracksToShuffle: List<Track>) {
+        if (tracksToShuffle.isEmpty()) return
+        val shuffled = tracksToShuffle.shuffled()
+        updateSettings { it.copy(shuffleEnabled = true) }
+        playTrack(shuffled.first(), shuffled)
+        val isEs = _uiState.value.strings.isEs
+        showToast(if (isEs) "Modo aleatorio activado (${shuffled.size} pistas)" else "Shuffle on (${shuffled.size} tracks)")
+    }
+
     private fun onTrackStarted(track: Track) {
         viewModelScope.launch {
             db.recordPlay(track)
@@ -261,7 +282,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             it.id != current.id && current.genre.isNotBlank() &&
                 it.genre.equals(current.genre, ignoreCase = true)
         }
-        return (sameGenre + all.filter { it.id != current.id }.shuffled()).distinctBy { it.id }.take(10)
+        return (sameGenre + all.filter { it.id != current.id }.shuffled()).distinctBy { it.id }.take(15)
     }
 
     fun togglePlayPause() = playerController.togglePlayPause()
@@ -269,42 +290,58 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun seekBy(deltaMs: Long) = playerController.seekBy(deltaMs)
     fun nextTrack() = playerController.next()
     fun previousTrack() = playerController.previous()
+
     fun addToQueueNext(track: Track) {
         playerController.addToQueueNext(track)
-        showToast("Added to play next")
+        val isEs = _uiState.value.strings.isEs
+        showToast(if (isEs) "Añadida a siguiente" else "Added to play next")
     }
 
     fun addToQueueEnd(track: Track) {
         playerController.addToQueueEnd(track)
-        showToast("Added to queue")
+        val isEs = _uiState.value.strings.isEs
+        showToast(if (isEs) "Añadida a la cola" else "Added to queue")
     }
 
     fun removeFromQueue(index: Int) = playerController.removeFromQueue(index)
     fun moveQueueItem(from: Int, to: Int) = playerController.moveQueueItem(from, to)
+
     fun setSleepTimer(minutes: Int?) {
         playerController.setSleepTimer(minutes)
         showToast(if (minutes == null) "Sleep timer cleared" else "Sleep timer set: $minutes min")
     }
 
     fun toggleShuffle() {
-        updateSettings { it.copy(shuffleEnabled = !it.shuffleEnabled) }
+        val next = !_uiState.value.settings.shuffleEnabled
+        updateSettings { it.copy(shuffleEnabled = next) }
+        val isEs = _uiState.value.strings.isEs
+        showToast(
+            if (next) (if (isEs) "Modo aleatorio activado" else "Shuffle enabled")
+            else (if (isEs) "Modo aleatorio desactivado" else "Shuffle disabled")
+        )
     }
 
     fun cycleRepeatMode() {
-        updateSettings {
-            val next = when (it.repeatMode) {
-                RepeatMode.OFF -> RepeatMode.ALL
-                RepeatMode.ALL -> RepeatMode.ONE
-                RepeatMode.ONE -> RepeatMode.OFF
-            }
-            it.copy(repeatMode = next)
+        val cur = _uiState.value.settings.repeatMode
+        val next = when (cur) {
+            RepeatMode.OFF -> RepeatMode.ALL
+            RepeatMode.ALL -> RepeatMode.ONE
+            RepeatMode.ONE -> RepeatMode.OFF
         }
+        updateSettings { it.copy(repeatMode = next) }
+        val isEs = _uiState.value.strings.isEs
+        val msg = when (next) {
+            RepeatMode.ALL -> if (isEs) "Repetir: Toda la lista" else "Repeat: All"
+            RepeatMode.ONE -> if (isEs) "Repetir: Una canción" else "Repeat: One"
+            RepeatMode.OFF -> if (isEs) "Repetición desactivada" else "Repeat: Off"
+        }
+        showToast(msg)
     }
 
     fun startRadioForTrack(track: Track) {
         val similar = provideInfiniteMixTracks(track)
         playTrack(track, listOf(track) + similar)
-        showToast("Started radio: ${track.title}")
+        showToast("Radio: ${track.title}")
     }
 
     // ---- Likes & Playlists ----
@@ -332,7 +369,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             db.upsertPlaylist(pl)
             _uiState.update { it.copy(playlists = listOf(pl) + it.playlists) }
-            showToast("Playlist created: $clean")
+            showToast("Playlist: $clean")
         }
     }
 
@@ -371,7 +408,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             showToast("Added to playlist")
         }
     }
-    
+
     fun removeTrackFromPlaylist(playlistId: String, trackId: String) {
         viewModelScope.launch {
             val updated = _uiState.value.playlists.map { pl ->
@@ -440,7 +477,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val clean = query.trim()
         _uiState.update { it.copy(searchQuery = clean) }
         if (clean.isEmpty()) {
-            _uiState.update { it.copy(onlineSearchResults = emptyList(), isSearchingOnline = false) }
+            _uiState.update {
+                it.copy(
+                    onlineSearchResults = emptyList(),
+                    searchCollectionHits = emptyList(),
+                    isSearchingOnline = false
+                )
+            }
+            return
+        }
+
+        if (repo.isYoutubeOrHandle(clean)) {
+            importDirectUrl(clean)
             return
         }
 
@@ -452,14 +500,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         searchJob?.cancel()
         searchJob = viewModelScope.launch {
             _uiState.update { it.copy(isSearchingOnline = true) }
-            val ytChannel = repo.resolveChannelInfo(clean)
-            if (ytChannel != null) {
-                db.upsertSubscription(ytChannel)
-                _uiState.update { it.copy(subscriptions = db.getAllSubscriptions()) }
-                showToast("Canal guardado: ${ytChannel.name}")
+            coroutineScope {
+                val tracksDeferred = async { repo.searchOnline(clean) }
+                val colsDeferred = async { repo.searchOnlineCollections(clean) }
+                val ytChannelDeferred = async { repo.resolveChannelInfo(clean) }
+
+                val ytChannel = ytChannelDeferred.await()
+                if (ytChannel != null) {
+                    db.upsertSubscription(ytChannel)
+                    _uiState.update { it.copy(subscriptions = db.getAllSubscriptions()) }
+                }
+
+                _uiState.update {
+                    it.copy(
+                        onlineSearchResults = tracksDeferred.await(),
+                        searchCollectionHits = colsDeferred.await(),
+                        isSearchingOnline = false
+                    )
+                }
             }
-            val results = repo.searchOnline(clean)
-            _uiState.update { it.copy(onlineSearchResults = results, isSearchingOnline = false) }
         }
     }
 
@@ -487,7 +546,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun launchSmartMix(mood: String, targetCount: Int = 18) {
+    fun launchSmartMix(mood: String, targetCount: Int = 24) {
         val all = _uiState.value.tracks
         val filtered = all.filter { t ->
             t.genre.contains(mood, true) || t.title.contains(mood, true) || t.artist.contains(mood, true)
@@ -563,27 +622,39 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun openSubscription(sub: ImportedArtist) {
+        val target = sub.sourceUrl.ifBlank { sub.handle.ifBlank { sub.name } }
+        importDirectUrl(target, customTitle = sub.name)
+    }
+
     fun importDirectUrl(rawUrl: String, customTitle: String = "") {
         val url = rawUrl.trim()
         if (url.isBlank()) return
+        val isEs = _uiState.value.strings.isEs
         viewModelScope.launch {
             when {
                 repo.isYoutubeOrHandle(url) -> {
                     _uiState.update { it.copy(isSearchingOnline = true) }
+                    showToast(if (isEs) "Cargando canciones sin límite..." else "Loading full catalog...")
                     val imported = repo.importYoutubeSource(url)
                     _uiState.update { it.copy(isSearchingOnline = false) }
                     if (imported == null || imported.tracks.isEmpty()) {
-                        showToast("No se pudieron cargar pistas de ese enlace de YouTube")
+                        showToast(
+                            if (isEs) "No se pudieron cargar pistas de ese enlace"
+                            else "Could not load tracks from that link"
+                        )
                         return@launch
                     }
                     db.upsertTracks(imported.tracks)
                     val merged = mergeCatalogAndSaved(db.getAllTracks())
                     imported.channel?.let { ch -> db.upsertSubscription(ch) }
                     if (imported.kind == "playlist") {
+                        val plId = repo.extractYoutubePlaylistId(url)?.let { "ytpl_$it" }
+                            ?: "pl_${UUID.randomUUID().toString().take(8)}"
                         val pl = Playlist(
-                            id = "pl_${UUID.randomUUID().toString().take(8)}",
+                            id = plId,
                             name = customTitle.ifBlank { imported.title },
-                            description = "YouTube Import",
+                            description = "YouTube Import · ${imported.tracks.size}",
                             coverUrl = imported.tracks.firstOrNull()?.coverUrl.orEmpty(),
                             trackIds = imported.tracks.map { it.id },
                             isImported = true,
@@ -613,7 +684,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 tracks = merged,
                                 subscriptions = db.getAllSubscriptions(),
                                 activeCollection = RemoteCollection(
-                                    id = "yt_ch_${UUID.randomUUID().toString().take(6)}",
+                                    id = imported.channel?.id ?: "ch_${UUID.randomUUID().toString().take(8)}",
                                     title = customTitle.ifBlank { imported.title },
                                     subtitle = "${imported.tracks.size} canciones",
                                     kind = "artist",
@@ -633,7 +704,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         }
                         playTrack(first, imported.tracks)
                     }
-                    showToast("Importado: ${imported.title} (${imported.tracks.size})")
+                    showToast(
+                        if (isEs) "Importado: ${imported.title} (${imported.tracks.size} pistas)"
+                        else "Imported: ${imported.title} (${imported.tracks.size} tracks)"
+                    )
                 }
                 url.endsWith(".m3u", true) || url.endsWith(".m3u8", true) -> {
                     val parsed = repo.syncM3uUrl(url, sourceLabel = customTitle.ifBlank { "M3U Stream" })
@@ -769,7 +843,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update {
                 it.copy(currentLyrics = repo.buildLyricsResultFromCustom(trackId, rawLrc))
             }
-            showToast("Lyrics saved")
+            showToast(if (_uiState.value.strings.isEs) "Letra guardada" else "Lyrics saved")
+        }
+    }
+
+    fun adjustLyricsOffset(deltaMs: Int) {
+        updateSettings { s ->
+            s.copy(lyricsOffsetMs = (s.lyricsOffsetMs + deltaMs).coerceIn(-5000, 5000))
         }
     }
 

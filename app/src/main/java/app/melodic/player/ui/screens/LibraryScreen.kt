@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -35,12 +34,15 @@ import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FilterNone
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.People
 import androidx.compose.material.icons.rounded.PersonAdd
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SortByAlpha
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -50,6 +52,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -69,6 +72,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import app.melodic.player.MelodicUiState
+import app.melodic.player.model.ImportedArtist
 import app.melodic.player.model.LibrarySubtab
 import app.melodic.player.model.RemoteCollection
 import app.melodic.player.model.SortMode
@@ -87,10 +91,12 @@ fun LibraryScreen(
     onSelectSubtab: (LibrarySubtab) -> Unit,
     onSortChange: (SortMode) -> Unit,
     onPlayTrack: (Track, List<Track>) -> Unit,
+    onShufflePlay: (List<Track>) -> Unit,
     onToggleLike: (String) -> Unit,
     onMoreTrack: (Track) -> Unit,
     onCreatePlaylist: (String, String) -> Unit,
     onOpenCollection: (RemoteCollection) -> Unit,
+    onOpenSubscription: (ImportedArtist) -> Unit,
     onScanDevice: () -> Unit,
     onImportFiles: (List<android.net.Uri>) -> Unit,
     onImportFolder: (android.net.Uri) -> Unit,
@@ -137,6 +143,10 @@ fun LibraryScreen(
         val granted = ContextCompat.checkSelfPermission(context, audioPermission) ==
             PackageManager.PERMISSION_GRANTED
         if (granted) onScanDevice() else permissionLauncher.launch(audioPermission)
+    }
+
+    val trackMap = remember(state.tracks) {
+        state.tracks.associateBy { it.id }
     }
 
     val sortedTracks by remember(state.tracks, state.librarySortMode, state.librarySortAsc) {
@@ -220,12 +230,15 @@ fun LibraryScreen(
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (state.isScanningLocal) {
+                    if (state.isScanningLocal || state.isSearchingOnline) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(20.dp).padding(end = 4.dp),
                             strokeWidth = 2.dp,
                             color = colors.accent
                         )
+                    }
+                    IconButton(onClick = onOpenImportModal) {
+                        Icon(Icons.Rounded.Link, contentDescription = s.importFromUrl, tint = colors.accent)
                     }
                     IconButton(onClick = { showCreatePlaylistDialog = true }) {
                         Icon(Icons.Rounded.Add, contentDescription = s.newPlaylist, tint = colors.accent)
@@ -314,7 +327,7 @@ fun LibraryScreen(
                     }
                 }
 
-                // Utility row: Add folder / Duplicates / Import URL
+                // Utility row: Add folder / Duplicates
                 item {
                     Row(
                         modifier = Modifier
@@ -368,7 +381,8 @@ fun LibraryScreen(
                         ) {
                             Column(modifier = Modifier.padding(14.dp)) {
                                 Text(
-                                    "${state.duplicateGroups.size} duplicate group(s) detected",
+                                    if (s.isEs) "${state.duplicateGroups.size} grupo(s) duplicados detectados"
+                                    else "${state.duplicateGroups.size} duplicate group(s) detected",
                                     style = MaterialTheme.typography.titleSmall,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
@@ -415,12 +429,51 @@ fun LibraryScreen(
                     }
                 }
 
+                if (list.isNotEmpty()) {
+                    item {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Button(
+                                onClick = { onPlayTrack(list.first(), list) },
+                                colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Rounded.PlayArrow, null)
+                                Spacer(Modifier.width(6.dp))
+                                Text(s.playNow)
+                            }
+                            OutlinedButton(
+                                onClick = { onShufflePlay(list) },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Rounded.Shuffle, null, tint = colors.accent)
+                                Spacer(Modifier.width(6.dp))
+                                Text(s.shufflePlay, color = colors.accent)
+                            }
+                        }
+                    }
+                }
+
                 if (list.isEmpty()) {
                     item {
                         EmptyStateCard(
                             icon = Icons.Rounded.MusicNote,
-                            title = if (state.librarySubtab == LibrarySubtab.EXPLORER) "No local audio files yet" else "Nothing here yet",
-                            subtitle = if (state.librarySubtab == LibrarySubtab.EXPLORER) "Tap Scan device or pick audio files from the hub." else "Add tracks to populate this collection."
+                            title = if (state.librarySubtab == LibrarySubtab.EXPLORER) {
+                                if (s.isEs) "Sin audio local todavía" else "No local audio files yet"
+                            } else {
+                                if (s.isEs) "Nada por aquí todavía" else "Nothing here yet"
+                            },
+                            subtitle = if (state.librarySubtab == LibrarySubtab.EXPLORER) {
+                                if (s.isEs) "Pulsa Escanear dispositivo o importa archivos." else "Tap Scan device or pick audio files from the hub."
+                            } else {
+                                if (s.isEs) "Añade pistas para llenar esta colección." else "Add tracks to populate this collection."
+                            }
                         )
                     }
                 } else {
@@ -442,28 +495,46 @@ fun LibraryScreen(
 
             LibrarySubtab.PLAYLISTS -> {
                 item {
-                    Button(
-                        onClick = { showCreatePlaylistDialog = true },
-                        colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(Icons.Rounded.Add, null)
-                        Spacer(Modifier.width(6.dp))
-                        Text(s.newPlaylist)
+                        Button(
+                            onClick = { showCreatePlaylistDialog = true },
+                            colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Rounded.Add, null)
+                            Spacer(Modifier.width(6.dp))
+                            Text(s.newPlaylist, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        OutlinedButton(
+                            onClick = onOpenImportModal,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Rounded.Link, null, tint = colors.accent)
+                            Spacer(Modifier.width(6.dp))
+                            Text(s.importFromUrl, color = colors.accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
                     }
                 }
                 if (state.playlists.isEmpty()) {
                     item {
                         EmptyStateCard(
                             icon = Icons.Rounded.PlaylistPlay,
-                            title = "No playlists yet",
-                            subtitle = "Create a custom playlist or import an M3U link."
+                            title = if (s.isEs) "Sin listas todavía" else "No playlists yet",
+                            subtitle = if (s.isEs) "Crea una lista o importa un enlace de YouTube / SoundCloud." else "Create a custom playlist or import a YouTube / SoundCloud link."
                         )
                     }
                 } else {
                     items(state.playlists, key = { it.id }) { pl ->
-                        val plTracks = pl.trackIds.mapNotNull { id -> state.tracks.firstOrNull { it.id == id } }
+                        val plTracks = remember(pl.trackIds, trackMap) {
+                            pl.trackIds.mapNotNull { id -> trackMap[id] }
+                        }
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -473,7 +544,7 @@ fun LibraryScreen(
                                         RemoteCollection(
                                             id = pl.id,
                                             title = pl.name,
-                                            subtitle = "${plTracks.size} tracks",
+                                            subtitle = if (s.isEs) "${plTracks.size} canciones" else "${plTracks.size} tracks",
                                             kind = "playlist",
                                             coverUrl = pl.coverUrl,
                                             tracks = plTracks,
@@ -497,9 +568,9 @@ fun LibraryScreen(
                                     modifier = Modifier.size(56.dp)
                                 )
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(pl.name, style = MaterialTheme.typography.titleMedium)
+                                    Text(pl.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text(
-                                        "${plTracks.size} tracks",
+                                        if (s.isEs) "${plTracks.size} canciones" else "${plTracks.size} tracks",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -521,7 +592,7 @@ fun LibraryScreen(
                                     RemoteCollection(
                                         id = "artist_$artist",
                                         title = artist,
-                                        subtitle = "${artistTracks.size} tracks",
+                                        subtitle = if (s.isEs) "${artistTracks.size} canciones" else "${artistTracks.size} tracks",
                                         kind = "artist",
                                         coverUrl = artistTracks.firstOrNull()?.coverUrl.orEmpty(),
                                         tracks = artistTracks
@@ -544,7 +615,11 @@ fun LibraryScreen(
                             )
                             Column {
                                 Text(artist, style = MaterialTheme.typography.titleMedium)
-                                Text("${artistTracks.size} tracks", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(
+                                    if (s.isEs) "${artistTracks.size} canciones" else "${artistTracks.size} tracks",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                         }
                     }
@@ -606,7 +681,7 @@ fun LibraryScreen(
                                     RemoteCollection(
                                         id = "genre_$genre",
                                         title = genre,
-                                        subtitle = "${genreTracks.size} tracks",
+                                        subtitle = if (s.isEs) "${genreTracks.size} canciones" else "${genreTracks.size} tracks",
                                         kind = "genre",
                                         coverUrl = genreTracks.firstOrNull()?.coverUrl.orEmpty(),
                                         tracks = genreTracks
@@ -622,7 +697,11 @@ fun LibraryScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(genre, style = MaterialTheme.typography.titleMedium)
-                            Text("${genreTracks.size} tracks", style = MaterialTheme.typography.labelMedium, color = colors.accent)
+                            Text(
+                                if (s.isEs) "${genreTracks.size} canciones" else "${genreTracks.size} tracks",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = colors.accent
+                            )
                         }
                     }
                 }
@@ -666,18 +745,35 @@ fun LibraryScreen(
             }
 
             LibrarySubtab.SUBSCRIPTIONS -> {
+                item {
+                    OutlinedButton(
+                        onClick = onOpenImportModal,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                    ) {
+                        Icon(Icons.Rounded.Link, null, tint = colors.accent)
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            if (s.isEs) "Importar canal / artista por enlace" else "Import channel / artist from link",
+                            color = colors.accent
+                        )
+                    }
+                }
                 if (state.subscriptions.isEmpty()) {
                     item {
                         EmptyStateCard(
                             icon = Icons.Rounded.PersonAdd,
-                            title = "No subscriptions yet",
-                            subtitle = "Paste a YouTube @handle in Search to follow a channel."
+                            title = if (s.isEs) "Sin suscripciones todavía" else "No subscriptions yet",
+                            subtitle = if (s.isEs) "Comparte o pega un @canal o enlace para cargar toda su música." else "Paste or share a channel @handle or link to load their catalog."
                         )
                     }
                 } else {
                     items(state.subscriptions, key = { it.id }) { sub ->
                         Surface(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp)
+                                .clickable { onOpenSubscription(sub) },
                             shape = RoundedCornerShape(16.dp),
                             color = MaterialTheme.colorScheme.surfaceContainer
                         ) {
@@ -693,8 +789,14 @@ fun LibraryScreen(
                                     shape = RoundedCornerShape(23.dp)
                                 )
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(sub.name, style = MaterialTheme.typography.titleMedium)
-                                    Text(sub.handle, style = MaterialTheme.typography.bodySmall, color = colors.accent)
+                                    Text(sub.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(
+                                        sub.handle.ifBlank { sub.sourceUrl },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colors.accent,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
                                 IconButton(onClick = { onDeleteSubscription(sub.id) }) {
                                     Icon(Icons.Rounded.Delete, contentDescription = s.delete, tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -712,7 +814,7 @@ fun LibraryScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Button(onClick = onOpenImportModal, modifier = Modifier.fillMaxWidth()) {
-                            Text("Import M3U / Stream URL")
+                            Text(if (s.isEs) "Importar YouTube / Playlist / Canal / M3U" else "Import YouTube / Playlist / Channel / M3U")
                         }
                         Button(onClick = { filePicker.launch(arrayOf("audio/*")) }, modifier = Modifier.fillMaxWidth()) {
                             Text(s.importFiles)
@@ -735,14 +837,14 @@ fun LibraryScreen(
                     OutlinedTextField(
                         value = newPlName,
                         onValueChange = { newPlName = it },
-                        label = { Text("Name") },
+                        label = { Text(if (s.isEs) "Nombre" else "Name") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
                         value = newPlDesc,
                         onValueChange = { newPlDesc = it },
-                        label = { Text("Description (optional)") },
+                        label = { Text(if (s.isEs) "Descripción (opcional)" else "Description (optional)") },
                         modifier = Modifier.fillMaxWidth()
                     )
                 }

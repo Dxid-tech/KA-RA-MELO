@@ -69,11 +69,16 @@ fun SearchScreen(
     onToggleLike: (String) -> Unit,
     onMoreTrack: (Track) -> Unit,
     onOpenCollection: (RemoteCollection) -> Unit,
+    onImportCollectionUrl: (String) -> Unit,
     onOpenImportUrl: () -> Unit
 ) {
     val s = state.strings
     val colors = LocalMelodicColors.current
     val keyboard = LocalSoftwareKeyboardController.current
+
+    val trackMap = remember(state.tracks) {
+        state.tracks.associateBy { it.id }
+    }
 
     val localMatches by remember(state.searchQuery, state.tracks) {
         derivedStateOf {
@@ -113,6 +118,13 @@ fun SearchScreen(
             if (q.isEmpty()) emptyList()
             else state.playlists.filter { it.name.contains(q, true) }
         }
+    }
+
+    val onlineChannelHits = remember(state.searchCollectionHits) {
+        state.searchCollectionHits.filter { it.kind == "channel" }
+    }
+    val onlinePlaylistHits = remember(state.searchCollectionHits) {
+        state.searchCollectionHits.filter { it.kind == "playlist" }
     }
 
     LazyColumn(
@@ -333,11 +345,54 @@ fun SearchScreen(
                 }
             }
         } else {
-            // Show results filtered by chip
             val showTracks = state.searchChip == SearchChip.ALL || state.searchChip == SearchChip.TRACKS
-            val showArtists = state.searchChip == SearchChip.ALL || state.searchChip == SearchChip.ARTISTS || state.searchChip == SearchChip.CHANNELS
+            val showChannels = state.searchChip == SearchChip.ALL || state.searchChip == SearchChip.CHANNELS || state.searchChip == SearchChip.ARTISTS
+            val showArtists = state.searchChip == SearchChip.ALL || state.searchChip == SearchChip.ARTISTS
             val showAlbums = state.searchChip == SearchChip.ALL || state.searchChip == SearchChip.ALBUMS
             val showPlaylists = state.searchChip == SearchChip.ALL || state.searchChip == SearchChip.PLAYLISTS
+
+            if (showChannels && onlineChannelHits.isNotEmpty()) {
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        SectionHeader(title = s.chipChannels)
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            items(onlineChannelHits, key = { it.id }) { hit ->
+                                Column(
+                                    modifier = Modifier
+                                        .size(width = 112.dp, height = 148.dp)
+                                        .clickable { onImportCollectionUrl(hit.sourceUrl) },
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    CoverArt(
+                                        coverUrl = hit.coverUrl,
+                                        contentDescription = hit.title,
+                                        modifier = Modifier.size(92.dp),
+                                        shape = RoundedCornerShape(46.dp)
+                                    )
+                                    Spacer(Modifier.height(6.dp))
+                                    Text(
+                                        text = hit.title,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = hit.subtitle,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = colors.accent,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
 
             if (showArtists && artistGroups.isNotEmpty()) {
                 item {
@@ -356,7 +411,7 @@ fun SearchScreen(
                                                 RemoteCollection(
                                                     id = "artist_${artist.lowercase()}",
                                                     title = artist,
-                                                    subtitle = "${tracks.size} tracks",
+                                                    subtitle = if (s.isEs) "${tracks.size} canciones" else "${tracks.size} tracks",
                                                     kind = "artist",
                                                     coverUrl = tracks.firstOrNull()?.coverUrl.orEmpty(),
                                                     tracks = tracks
@@ -432,12 +487,14 @@ fun SearchScreen(
                 }
             }
 
-            if (showPlaylists && matchingPlaylists.isNotEmpty()) {
+            if (showPlaylists && (matchingPlaylists.isNotEmpty() || onlinePlaylistHits.isNotEmpty())) {
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         SectionHeader(title = s.playlists)
                         matchingPlaylists.forEach { pl ->
-                            val plTracks = pl.trackIds.mapNotNull { id -> state.tracks.firstOrNull { it.id == id } }
+                            val plTracks = remember(pl.trackIds, trackMap) {
+                                pl.trackIds.mapNotNull { id -> trackMap[id] }
+                            }
                             Surface(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -447,7 +504,7 @@ fun SearchScreen(
                                             RemoteCollection(
                                                 id = pl.id,
                                                 title = pl.name,
-                                                subtitle = "${plTracks.size} tracks",
+                                                subtitle = if (s.isEs) "${plTracks.size} canciones" else "${plTracks.size} tracks",
                                                 kind = "playlist",
                                                 coverUrl = pl.coverUrl,
                                                 tracks = plTracks,
@@ -465,13 +522,50 @@ fun SearchScreen(
                                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
                                     CoverArt(
-                                        coverUrl = pl.coverUrl,
+                                        coverUrl = pl.coverUrl.ifBlank { plTracks.firstOrNull()?.coverUrl.orEmpty() },
                                         contentDescription = pl.name,
                                         modifier = Modifier.size(48.dp)
                                     )
                                     Column {
-                                        Text(pl.name, style = MaterialTheme.typography.titleMedium)
-                                        Text("${plTracks.size} tracks", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text(pl.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(
+                                            if (s.isEs) "${plTracks.size} canciones" else "${plTracks.size} tracks",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        onlinePlaylistHits.forEach { hit ->
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp)
+                                    .clickable { onImportCollectionUrl(hit.sourceUrl) },
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainer
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    CoverArt(
+                                        coverUrl = hit.coverUrl,
+                                        contentDescription = hit.title,
+                                        modifier = Modifier.size(48.dp)
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(hit.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(
+                                            hit.subtitle,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = colors.accent,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                     }
                                 }
                             }
@@ -497,12 +591,16 @@ fun SearchScreen(
                 }
             }
 
-            if (!state.isSearchingOnline && combinedTracks.isEmpty() && matchingPlaylists.isEmpty()) {
+            if (!state.isSearchingOnline && combinedTracks.isEmpty() && matchingPlaylists.isEmpty() && state.searchCollectionHits.isEmpty()) {
                 item {
                     EmptyStateCard(
                         icon = Icons.Rounded.Search,
                         title = s.noResults,
-                        subtitle = "Press Search on keyboard to query JioSaavn, Audius & iTunes."
+                        subtitle = if (s.isEs) {
+                            "Pulsa Buscar en el teclado para consultar YouTube, SoundCloud y Audius o pega un enlace."
+                        } else {
+                            "Press Search on keyboard to query YouTube, SoundCloud & Audius or paste a link."
+                        }
                     )
                 }
             }
