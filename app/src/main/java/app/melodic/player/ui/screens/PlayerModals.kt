@@ -138,6 +138,10 @@ fun QueueSheet(
 ) {
     val colors = LocalMelodicColors.current
     val queue = state.player.queue
+    val currentIdx = state.player.currentIndex
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState(
+        initialFirstVisibleItemIndex = (currentIdx - 1).coerceAtLeast(0)
+    )
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -150,44 +154,96 @@ fun QueueSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("${state.strings.queue} (${queue.size})", style = MaterialTheme.typography.titleLarge)
+                Column {
+                    Text(state.strings.queue, style = MaterialTheme.typography.titleLarge)
+                    Text(
+                        if (state.strings.isEs) "${queue.size} canciones · ${(queue.size - currentIdx - 1).coerceAtLeast(0)} a continuación"
+                        else "${queue.size} songs · ${(queue.size - currentIdx - 1).coerceAtLeast(0)} up next",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
                 TextButton(onClick = onDismiss) { Text(state.strings.close, color = colors.accent) }
             }
             LazyColumn(
-                modifier = Modifier.fillMaxWidth().height(420.dp),
+                state = listState,
+                modifier = Modifier.fillMaxWidth().height(520.dp),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
             ) {
                 itemsIndexed(queue, key = { idx, t -> "${t.id}_$idx" }) { idx, track ->
-                    val current = idx == state.player.currentIndex
+                    val current = idx == currentIdx
+                    val played = idx < currentIdx
+                    if (idx == currentIdx + 1) {
+                        Text(
+                            if (state.strings.isEs) "A continuación" else "Up next",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = colors.accent,
+                            modifier = Modifier.padding(start = 8.dp, top = 14.dp, bottom = 4.dp)
+                        )
+                    }
+                    if (current) {
+                        Text(
+                            if (state.strings.isEs) "Reproduciendo ahora" else "Now playing",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = colors.accent,
+                            modifier = Modifier.padding(start = 8.dp, top = 4.dp, bottom = 4.dp)
+                        )
+                    }
                     Surface(
                         modifier = Modifier.fillMaxWidth().clickable { onPlayTrack(track, queue) },
-                        color = if (current) colors.accentSoft else androidx.compose.ui.graphics.Color.Transparent,
-                        shape = RoundedCornerShape(12.dp)
+                        color = if (current) colors.accentSoft else Color.Transparent,
+                        shape = RoundedCornerShape(14.dp)
                     ) {
                         Row(
-                            modifier = Modifier.padding(8.dp),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = if (current) 10.dp else 6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            CoverArt(track.coverUrl, track.title, modifier = Modifier.size(44.dp))
-                            Spacer(Modifier.width(10.dp))
+                            CoverArt(
+                                track.coverUrl, track.title,
+                                modifier = Modifier.size(if (current) 56.dp else 46.dp).clip(RoundedCornerShape(8.dp))
+                            )
+                            Spacer(Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     track.title,
                                     style = MaterialTheme.typography.titleSmall,
-                                    color = if (current) colors.accent else MaterialTheme.colorScheme.onSurface,
+                                    color = when {
+                                        current -> colors.accent
+                                        played -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
+                                        else -> MaterialTheme.colorScheme.onSurface
+                                    },
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                Text(track.artist, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                                Text(
+                                    track.artist,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
-                            if (idx > 0) {
-                                IconButton(onClick = { onMove(idx, idx - 1) }) {
-                                    Icon(Icons.Rounded.ArrowUpward, contentDescription = "Move up", modifier = Modifier.size(18.dp))
+                            if (track.durationSec > 0) {
+                                Text(
+                                    formatDuration(track.durationSec),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Column {
+                                if (idx > 0) {
+                                    Icon(
+                                        Icons.Rounded.ArrowUpward, contentDescription = "Move up",
+                                        modifier = Modifier.padding(start = 8.dp, bottom = 6.dp).size(18.dp)
+                                            .clickable { onMove(idx, idx - 1) }
+                                    )
                                 }
-                            }
-                            if (idx < queue.lastIndex) {
-                                IconButton(onClick = { onMove(idx, idx + 1) }) {
-                                    Icon(Icons.Rounded.ArrowDownward, contentDescription = "Move down", modifier = Modifier.size(18.dp))
+                                if (idx < queue.lastIndex) {
+                                    Icon(
+                                        Icons.Rounded.ArrowDownward, contentDescription = "Move down",
+                                        modifier = Modifier.padding(start = 8.dp).size(18.dp)
+                                            .clickable { onMove(idx, idx + 1) }
+                                    )
                                 }
                             }
                             IconButton(onClick = { onRemoveAt(idx) }) {

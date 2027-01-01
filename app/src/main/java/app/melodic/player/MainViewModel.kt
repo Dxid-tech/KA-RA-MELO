@@ -141,8 +141,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
 
         viewModelScope.launch {
+            var lastPushMs = 0L
             playerController.snapshot.collect { snap ->
-                _uiState.update { it.copy(player = snap) }
+                // Los ticks de posición llegan cada 350 ms y recomponen toda la app; fuera del reproductor completo basta 1 s.
+                val now = System.currentTimeMillis()
+                val cur = _uiState.value
+                val onlyTick = cur.player.copy(positionMs = snap.positionMs, visualizerLevels = snap.visualizerLevels) == snap
+                if (!onlyTick || cur.isFullPlayerOpen || now - lastPushMs >= 1000L) {
+                    lastPushMs = now
+                    _uiState.update { it.copy(player = snap) }
+                }
                 val track = snap.currentTrack
                 if (track != null && track.id != lastLyricsTrackId && _uiState.value.settings.autoFetchLyrics) {
                     lastLyricsTrackId = track.id
