@@ -585,17 +585,13 @@ private fun ArtistDetailContent(
                             )
                         }
                     }
-                    item {
-                        Surface(
+                    itemsIndexed(collection.tracks) { idx, track ->
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 16.dp),
-                            shape = RoundedCornerShape(20.dp),
-                            color = ArtistCardBg,
-                            border = BorderStroke(1.dp, ArtistBorder)
+                                .padding(horizontal = 16.dp)
+                                .background(ArtistCardBg)
                         ) {
-                            Column(modifier = Modifier.fillMaxWidth()) {
-                                collection.tracks.forEachIndexed { idx, track ->
                                     val isCurrent = state.player.currentTrack?.id == track.id
                                     Row(
                                         modifier = Modifier
@@ -655,8 +651,6 @@ private fun ArtistDetailContent(
                                             thickness = 0.6.dp
                                         )
                                     }
-                                }
-                            }
                         }
                     }
                 }
